@@ -1,6 +1,6 @@
 'use strict';
 (()=>{
-const VERSION='2.2.0',CHANNEL='live';
+const VERSION='2.3.0',CHANNEL='live';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={
@@ -236,6 +236,7 @@ function place(id,cell,letter=null){
  }
  const l=t.l==='_'?letter:t.l,under=E.top(G,cell.r,cell.c);
  if(under&&under.l===l){toast('Choose a different letter when stacking on '+l+'.');Sound.play('invalid');render();return;}
+ if(G.board[cell.r][cell.c].length>=E.MAX_STACK_HEIGHT){toast('This stack is already '+E.MAX_STACK_HEIGHT+' tiles high. Choose another square.');Sound.play('invalid');render();return;}
  pending=pending.filter(p=>p.id!==id);pending.push({id,r:cell.r,c:cell.c,l,b:t.l==='_',p:viewer()});
  selected=null;Sound.play(under?'stack':'place');if(opts.vibrate&&navigator.vibrate)navigator.vibrate(10);
  save();render();
@@ -574,9 +575,16 @@ function mergeGuest(g,guest){
 function applyGuest(guest){
  if(G?.waiting&&guest){cancelDrag();G=mergeGuest(G,guest);render();save();toast(G.players[1].name+' joined the game.');}
 }
+let rejectedOnline='';
 function receive(s,force=false){
  if(!G||session?.kind!=='online'||!s||s.id!==G.id||busy)return;
  if(!force&&Net.newer(G,s)===G)return;
+ const incomingIssue=E.incomingStackingError(G,s);
+ if(incomingIssue){
+  const key=G.id+':'+(s.writeId||s.rev);
+  if(rejectedOnline!==key){rejectedOnline=key;toast('Online move rejected: '+incomingIssue+' Both players should update the game.',5000);}
+  return;
+ }
  const prev=G;cancelDrag();
  if(playback){
   // Finish the earlier visual sequence before installing the newer board.
@@ -734,6 +742,9 @@ function rules(){
  openModal('How to play',
  '<div class="prose"><p><b>Make words on one shared board.</b> Your first word must cross the centre star. Later words must connect to the board. Every word, including crossing words, must be in the dictionary.</p>'+
  '<p><b>Stack to change a letter.</b> Place a tile on top of another to replace its visible letter. The resulting words must be valid. Stacking activates the bonus square underneath again.</p>'+
+ '<p><b>Leave part of each word.</b> One play can never cover every letter of an existing word, across or down. At least one original letter of each changed word must stay visible.</p>'+
+ '<p><b>Limit on covering letters.</b> In one play, you can cover at most '+esc(E.STACK_COVER_FRACTION===.5?'half':Math.round(E.STACK_COVER_FRACTION*100)+'%')+' of the letters in any existing word in a given direction, rounded down, with a minimum of 1. For example, cover at most '+E.coverLimit(3)+' letter'+(E.coverLimit(3)===1?'':'s')+' of a 3-letter word, '+E.coverLimit(4)+' of a 4-letter word, or '+E.coverLimit(6)+' of a 6-letter word. These limits also apply to crossing words.</p>'+
+ '<p><b>Stack height.</b> A square can hold at most '+E.MAX_STACK_HEIGHT+' tiles, including the first tile. The computer, Word ideas and online games all follow these stacking rules.</p>'+
  '<p><b>Score.</b> Each tile shows its letter value. Bonus squares double or triple a letter or a whole word. Playing all seven tiles earns 50 extra points. Blanks score zero.</p>'+
  '<p><b>Arrange your rack.</b> Slide tiles sideways to spell out a word. Drag a tile upward to place it on the board, or tap a tile and then a square.</p>'+
  '<p><b>Swap or pass.</b> Choose which tiles you want to exchange. Both swapping and passing use your turn.</p>'+

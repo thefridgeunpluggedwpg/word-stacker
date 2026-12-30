@@ -43,6 +43,80 @@ function score(ws,n){
  total+=sum*mul;return {word:w.word,score:sum*mul};});
  const bingo=n===7;if(bingo)total+=50;return {total,breakdown,bingo};
 }
+// Stacking limits. Change STACK_COVER_FRACTION to tune how much of one existing
+// word a single play may cover. At least one original letter must always remain.
+const STACK_COVER_FRACTION=0.5;
+const MAX_STACK_HEIGHT=5;
+function coverLimit(length){
+ return Math.max(0,Math.min(length-1,Math.max(1,Math.floor(length*STACK_COVER_FRACTION))));
+}
+function stackingError(g,pending){
+ const covered=new Set();
+ for(const p of pending){
+  const stack=g.board[p.r]?.[p.c];
+  if(!stack)continue;
+  if(stack.length>=MAX_STACK_HEIGHT)return 'This stack is already '+MAX_STACK_HEIGHT+' tiles high. Choose another square.';
+  if(stack.length)covered.add(p.r*15+p.c);
+ }
+ if(!covered.size)return '';
+ const checked=new Set();
+ for(const p of pending){
+  if(!top(g,p.r,p.c))continue;
+  for(const [dr,dc] of [[0,1],[1,0]]){
+   let r=p.r,c=p.c;
+   while(inside(r-dr,c-dc)&&top(g,r-dr,c-dc)){r-=dr;c-=dc;}
+   const key=r+','+c+','+dr;
+   if(checked.has(key))continue;
+   checked.add(key);
+   let word='',count=0;
+   while(inside(r,c)&&top(g,r,c)){
+    word+=top(g,r,c).l;
+    if(covered.has(r*15+c))count++;
+    r+=dr;c+=dc;
+   }
+   if(word.length<2||!count)continue;
+   const limit=coverLimit(word.length);
+   if(count>=word.length)return 'You cannot cover every letter of '+word+'. Leave at least one original letter visible; you can cover only '+limit+' letter'+(limit===1?'':'s')+' of '+word+' in one play.';
+   if(count>limit)return 'You can only cover '+limit+' letter'+(limit===1?'':'s')+' of '+word+' in one play.';
+  }
+ }
+ return '';
+}
+// Verify incoming online plays against the board before those plays.
+// Tiles are only added, so each new play takes the next added tile in its cell.
+function incomingStackingError(prev,next){
+ if(!prev||!next||!Array.isArray(next.board)||next.board.length!==15)return 'The received board is invalid.';
+ for(let r=0;r<15;r++){
+  if(!Array.isArray(next.board[r])||next.board[r].length!==15)return 'The received board is invalid.';
+  for(let c=0;c<15;c++){
+   const a=prev.board[r][c],b=next.board[r][c];
+   if(!Array.isArray(b)||b.length<a.length)return 'The received board removed existing tiles.';
+   for(let k=0;k<a.length;k++)if(a[k].id!==b[k].id||a[k].l!==b[k].l)return 'The received board changed existing tiles.';
+   if(b.length>Math.max(MAX_STACK_HEIGHT,a.length))return 'This stack is already '+MAX_STACK_HEIGHT+' tiles high. Choose another square.';
+  }
+ }
+ if(!Array.isArray(next.history)||next.history.length<prev.history.length)return 'The received game history is invalid.';
+ const board=prev.board.map(row=>row.map(st=>st.slice()));
+ const g={board};
+ for(const h of next.history.slice(prev.history.length)){
+  if(h.type!=='play')continue;
+  if(!Array.isArray(h.cells)||!h.cells.length)return 'The received move is invalid.';
+  const pending=[];
+  for(const cell of h.cells){
+   const [r,c]=cell||[];
+   if(!inside(r,c))return 'The received move is invalid.';
+   const t=next.board[r][c][board[r][c].length];
+   if(!t)return 'The received move does not match the board.';
+   pending.push({r,c,l:t.l});
+  }
+  if(new Set(pending.map(p=>p.r+','+p.c)).size!==pending.length)return 'The received move is invalid.';
+  const err=stackingError(g,pending);if(err)return err;
+  for(const p of pending)board[p.r][p.c].push(next.board[p.r][p.c][board[p.r][p.c].length]);
+ }
+ for(let r=0;r<15;r++)for(let c=0;c<15;c++)
+  if(board[r][c].length!==next.board[r][c].length)return 'The received board contains unrecorded tiles.';
+ return '';
+}
 function validate(g,pending){
  const fail=reason=>({ok:false,reason,words:collect(g,pending)});
  if(!pending.length)return {ok:false,reason:'Place a tile on the board.',words:[]};
@@ -55,6 +129,7 @@ function validate(g,pending){
  const rs=pending.map(p=>p.r),cs=pending.map(p=>p.c);
  for(let r=Math.min(...rs);r<=Math.max(...rs);r++)for(let c=Math.min(...cs);c<=Math.max(...cs);c++)if(!has(r,c))return fail('Fill the gaps between your tiles.');
  for(const p of pending){const t=top(g,p.r,p.c);if(t&&t.l===p.l)return fail('A stacked tile must change the letter underneath.');}
+ const stackIssue=stackingError(g,pending);if(stackIssue)return fail(stackIssue);
  if(g.first&&!pending.some(p=>p.r===7&&p.c===7))return fail('Your first word must cross the centre star.');
  if(!g.first&&!pending.some(p=>top(g,p.r,p.c)||[[1,0],[-1,0],[0,1],[0,-1]].some(([a,b])=>inside(p.r+a,p.c+b)&&top(g,p.r+a,p.c+b))))return fail('Connect your word to the tiles already on the board.');
  const ws=collect(g,pending);
@@ -187,7 +262,7 @@ function findMoves(g,player,difficulty='hard',limit=0){
      if(g.first&&(i>7&&i-(s)>7))return;
      if(t&&node[t.l])dfs(i+1,node[t.l],stacks,conn);
      if(pending.length>=7)return;
-     if(t&&(!allowStack||stacks>=1))return;
+     if(t&&(!allowStack||stacks>=1||g.board[r][c].length>=MAX_STACK_HEIGHT))return;
      const tried=new Set();
      for(let k=0;k<rack.length;k++){
        const tile=rack[k];if(used.has(k)||tried.has(tile.l))continue;
@@ -209,6 +284,7 @@ function findMoves(g,player,difficulty='hard',limit=0){
           if(!possible)continue;
         }
         if(g.first&&i>7&&!conn)continue;
+        if(t&&stackingError(g,[...pending,{r,c,l:ch}]))continue;
         used.add(k);pending.push({id:tile.id,r,c,l:ch,b:tile.l==='_',p:player});
         dfs(i+1,next,stacks+(t?1:0),conn);
         pending.pop();used.delete(k);
@@ -247,5 +323,5 @@ function chooseAI(g,player){
  const m=pool[Math.floor(Math.random()*pool.length)];
  return {type:'play',moves:m.moves};
 }
-return {L,P,create,apply,validate,collect,score,setWords,value,top,findMoves,chooseAI,shuffle,clone,has:w=>words.has(w),count:()=>words.size};
+return {L,P,STACK_COVER_FRACTION,MAX_STACK_HEIGHT,coverLimit,stackingError,incomingStackingError,create,apply,validate,collect,score,setWords,value,top,findMoves,chooseAI,shuffle,clone,has:w=>words.has(w),count:()=>words.size};
 })();
