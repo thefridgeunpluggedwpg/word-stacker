@@ -295,7 +295,7 @@ function updateCamera(){
   else reserved=Math.min(h*.25,activeTopBar.offsetTop+activeTopBar.offsetHeight+4);
  }
  const lens=smooth((angle)/1.22);
- const newFov=36+28*lens;
+ const newFov=36+10*lens;
  if(Math.abs(camera.fov-newFov)>.001){camera.fov=newFov;}
  const lensScale=Math.tan(36*Math.PI/360)/Math.tan(newFov*Math.PI/360);
  let dist=Math.max(fitV*h/Math.max(1,h-reserved),fitH*w/Math.max(1,w-reservedRight))/cam.zoom*lensScale;
@@ -309,7 +309,7 @@ function updateCamera(){
  // At top-down, use a rotated up vector; at tilt, world up is stable.
  const up=new THREE.Vector3(-Math.sin(yaw)*Math.cos(angle),Math.sin(angle),-Math.cos(yaw)*Math.cos(angle));
  camera.up.copy(up);
- camera.lookAt(cam.x,0,cam.z);camera.updateMatrixWorld(true);
+ camera.lookAt(cam.x,0,cam.z);camera.rotateX(.20*lens);camera.updateMatrixWorld(true);
 }
 function setRay(clientX,clientY){
  // Cached viewport bounds; resizing and scrolling refresh them.
