@@ -1,0 +1,173 @@
+/**
+ * File: styles/responsive.css
+ * Owner: Designer
+ * Purpose: Portrait vs landscape layout. Same game, different shape.
+ *          Portrait (default): rack drawer at bottom, board fills remaining height.
+ *          Landscape: rack/staging at bottom in a compact strip, board sizes to screen height,
+ *          HUD top, controls lateral.
+ * Depends on: all other stylesheets
+ * Used by: index.html
+ */
+
+/* Landscape: short-wide viewport */
+@media (orientation: landscape) and (min-width: 700px) {
+  #hud-top {
+    padding: 10px 14px 4px;
+    gap: 6px;
+  }
+
+  .score-card {
+    padding: 5px 10px;
+    min-width: 64px;
+  }
+
+  .score-value { font-size: 18px; }
+  .score-name { font-size: 9px; }
+
+  /* Drawer doesn't span full width on landscape — centered with max-width */
+  #drawer-content {
+    max-width: 780px;
+    margin: 0 auto;
+    padding: 8px 14px max(10px, env(safe-area-inset-bottom));
+  }
+
+  #drawer-handle {
+    left: 50%;
+    transform: translateX(-50%);
+  }
+
+  /* Action bar shrinks */
+  .act-btn {
+    padding: 6px 4px;
+    font-size: 10px;
+    min-height: 32px;
+  }
+
+  /* Rack tile grid becomes a single row */
+  #rack {
+    min-height: 50px;
+    padding: 5px;
+    gap: 4px;
+  }
+
+  .rack-tile-letter { font-size: 20px; }
+
+  /* Turn banner floats upper-center not inline with cards */
+  #turn-banner {
+    font-size: 11px;
+    padding: 4px 12px;
+  }
+
+  /* Camera/pause buttons move up to avoid drawer */
+  .hud-btn-left, .hud-btn-right {
+    top: calc(max(8px, env(safe-area-inset-top)) + 58px);
+    width: 44px;
+    height: 44px;
+    font-size: 16px;
+  }
+
+  /* Bag repositions for landscape */
+  #bag-count {
+    bottom: auto;
+    top: calc(max(8px, env(safe-area-inset-top)) + 58px);
+    right: 14px;
+    width: 46px;
+    height: 46px;
+  }
+
+  .hud-btn-right {
+    right: 68px;  /* move pause aside so bag has its spot */
+  }
+
+  #rack-zone.collapsed ~ #bag-count {
+    top: calc(max(8px, env(safe-area-inset-top)) + 58px);
+  }
+
+  /* Stage tiles slightly smaller on landscape */
+  .stage-tile { width: 36px; height: 36px; }
+  .stage-tile-letter { font-size: 18px; }
+}
+
+/* Very tall portrait (phones) — reduce bag-position offset when rack is open */
+@media (orientation: portrait) and (max-width: 500px) {
+  #bag-count { bottom: 230px; }
+  .score-card { padding: 5px 10px; min-width: 64px; }
+  .score-value { font-size: 18px; }
+}
+
+/* Desktop wide landscape — richer layout */
+@media (orientation: landscape) and (min-width: 1100px) {
+  #drawer-content { max-width: 900px; }
+  .rack-tile-letter { font-size: 22px; }
+  .stage-tile { width: 42px; height: 42px; }
+  .stage-tile-letter { font-size: 22px; }
+}
+
+/* Blank picker grid */
+.blank-picker-panel { max-width: 440px; }
+
+.blank-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  padding: 6px 0;
+}
+
+.blank-letter {
+  aspect-ratio: 1;
+  background: linear-gradient(180deg, #f4d9a0, #d4a566);
+  border: 1px solid #8b5a2b;
+  border-radius: 7px;
+  color: #3a2208;
+  font-weight: 900;
+  font-size: 18px;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,0.4),
+    0 2px 4px rgba(0,0,0,0.4);
+  transition: transform 0.1s;
+}
+
+.blank-letter:active { transform: scale(0.92); }
+
+/* Hint panel */
+.hint-panel { max-width: 380px; }
+
+#hint-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0 12px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.hint-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px;
+  background: linear-gradient(180deg, #2a1a0c, #1a100a);
+  border: 1px solid rgba(139, 90, 43, 0.5);
+  border-radius: 8px;
+  color: #f4e4c1;
+  font-weight: 700;
+}
+
+.hint-word {
+  font-size: 17px;
+  letter-spacing: 1.5px;
+  color: #ffd98b;
+}
+
+.hint-score {
+  font-size: 13px;
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
+}
+
+.hint-empty {
+  text-align: center;
+  padding: 16px;
+  opacity: 0.6;
+  font-style: italic;
+}
