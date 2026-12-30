@@ -1,6 +1,6 @@
 'use strict';
 (()=>{
-const VERSION='2.3.0',CHANNEL='live';
+const VERSION='2.3.1',CHANNEL='live';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={
@@ -40,11 +40,11 @@ const Sound=(()=>{
   }
   apply();
  }
- function play(k,delay=0){
+ function play(k,delay=0,volume=1){
   if(opts.muted||!ctx||!buffers[k]?.length)return;
   const src=ctx.createBufferSource(),gain=ctx.createGain();
   src.buffer=buffers[k][Math.floor(Math.random()*buffers[k].length)];
-  src.playbackRate.value=.94+Math.random()*.12;gain.gain.value=opts.sfx/100*(k==='bell'?.32:.65);
+  src.playbackRate.value=.94+Math.random()*.12;gain.gain.value=opts.sfx/100*(k==='bell'?.32:.65)*volume;
   src.connect(gain);gain.connect(ctx.destination);src.start(ctx.currentTime+delay);
  }
  return {unlock,start,apply,play};
@@ -87,7 +87,7 @@ function watch(){
  Net.watch(session.code,(s,g)=>{if(gen!==generation)return;if(s)receive(s);if(g)applyGuest(g);});
 }
 function openGame(g,s,draft=[],returned=false){
- cancelPlayback();aiThinking=false;
+ clearReturns();cancelPlayback();aiThinking=false;
  cancelDrag();closeModal();clearTimeout(aiTimer);Net.closeLive();generation++;
  G=g;session=s;busy=false;syncing=false;syncError=false;
  handoff=s.kind==='local'&&g.type==='local'&&!g.ended&&(returned||!!local?.handoff && local.game.id===g.id);
@@ -116,7 +116,7 @@ function restore(draft){
  return draft.filter(m=>p.rack.some(t=>t.id===m.id)).map(m=>{const t=p.rack.find(t=>t.id===m.id);return {id:m.id,r:m.r,c:m.c,l:t.l==='_'?m.l:t.l,b:t.l==='_',p:viewer()};});
 }
 function home(){
- cancelPlayback();aiThinking=false;
+ clearReturns();cancelPlayback();aiThinking=false;
  save();cancelDrag();generation++;clearTimeout(aiTimer);Net.closeLive();closeModal();
  G=null;session=null;pending=[];selected=null;busy=false;syncing=false;
  store.set('ws2-active',null);setScreen('home');renderHome();
@@ -177,8 +177,13 @@ function render(cells=null){
  }
  updateThinking();
  $('#handoff').hidden=!handoff||!!playback;if(handoff)$('#handoff-title').textContent=G.players[G.turn].name+', it’s your turn';
+ if(returns.size&&(covered()||playback||screen!=='game'||[...returns.values()].some(x=>x.game!==G.id)))clearReturns();
  renderRack();renderPreview();
- if(viewReady){View.sync(G,pending,drag?.fromBoard?drag.id:null);if(cells)View.animate(cells);}
+ if(viewReady){
+  const waiting=[...returns.values()].filter(x=>!x.started&&!pending.some(p=>p.id===x.move.id||(p.r===x.move.r&&p.c===x.move.c)))
+   .map(x=>({...x.move,returning:true}));
+  View.sync(G,[...pending,...waiting],drag?.fromBoard?drag.id:null);if(cells)View.animate(cells);
+ }
  const acting=canAct();
  $('#recall').disabled=!acting||!pending.length;$('#swap').disabled=!acting||G.bag.length<7;$('#pass').disabled=!acting;
  $('.shuffle').disabled=!canReorder();$('#flat-btn').setAttribute('aria-pressed',String(opts.flat));
@@ -196,6 +201,7 @@ function renderRack(animate=true){
   el.innerHTML=tileHTML(t);
   el.setAttribute('aria-label',(t.l==='_'?'Blank tile':'Letter '+t.l+', '+E.value(t)+' points')+(used?', placed on board':''));
   el.setAttribute('aria-pressed',String(selected===t.id));el.disabled=!canReorder()||used;
+  if(returns.has(t.id)&&!returns.get(t.id).landed)el.classList.add('returning');
   next.set(t.id,el);
  }
  rack.replaceChildren(...next.values());rackEls=next;
@@ -237,6 +243,7 @@ function place(id,cell,letter=null){
  const l=t.l==='_'?letter:t.l,under=E.top(G,cell.r,cell.c);
  if(under&&under.l===l){toast('Choose a different letter when stacking on '+l+'.');Sound.play('invalid');render();return;}
  if(G.board[cell.r][cell.c].length>=E.MAX_STACK_HEIGHT){toast('This stack is already '+E.MAX_STACK_HEIGHT+' tiles high. Choose another square.');Sound.play('invalid');render();return;}
+ cancelReturn(id);
  pending=pending.filter(p=>p.id!==id);pending.push({id,r:cell.r,c:cell.c,l,b:t.l==='_',p:viewer()});
  selected=null;Sound.play(under?'stack':'place');if(opts.vibrate&&navigator.vibrate)navigator.vibrate(10);
  save();render();
@@ -416,6 +423,118 @@ function endPlayback(skipped=false,beforeScore=false,showFeedback=true){
   scheduleAI();
  }
 }
+let returns=new Map(),returnQueue=[],returnActive=null,returnFrame=0;
+function returnLayer(){
+ let el=$('#return-fx');
+ if(!el){el=document.createElement('div');el.id='return-fx';el.setAttribute('aria-hidden','true');document.body.appendChild(el);}
+ return el;
+}
+function clearReturns(){
+ cancelAnimationFrame(returnFrame);returnFrame=0;
+ for(const x of returns.values())x.el?.remove();
+ returns.clear();returnQueue=[];returnActive=null;
+}
+function cancelReturn(id,silent=true){
+ const x=returns.get(id);if(!x)return;
+ x.el?.remove();returns.delete(id);returnQueue=returnQueue.filter(q=>q!==id);
+ const el=rackEls.get(id);if(el)el.classList.remove('returning');
+ if(returnActive===x){returnActive=null;}
+ if(!returnActive&&returnQueue.length)nextReturn();
+}
+function returnFX(x){
+ const t=getTile(x.move.id);if(!t){cancelReturn(x.move.id);return false;}
+ const target=rackEls.get(t.id);
+ if(!target)return false;
+ const b=target.getBoundingClientRect();
+ if(!x.el){
+  const el=document.createElement('div');el.className='return-tile';el.dataset.id=t.id;
+  el.innerHTML='<span class="return-pending">'+tileHTML(x.move)+'</span><span class="return-rack">'+tileHTML(t)+'</span>';
+  el.style.visibility="hidden";returnLayer().appendChild(el);x.el=el;
+ }
+ x.el.style.width=b.width+'px';x.el.style.height=b.height+'px';
+ x.el.style.fontSize=getComputedStyle(target.querySelector('.face')).fontSize;
+ return true;
+}
+function nextReturn(){
+ if(returnActive)return;
+ while(returnQueue.length){
+  const id=returnQueue.shift(),x=returns.get(id);
+  if(!x)continue;
+  if(!returnFX(x)){returns.delete(id);continue;}
+  returnActive=x;x.started=true;x.time=performance.now();
+  const count=returnQueue.length+1;
+  x.flight=x.total===1?420:Math.max(135,Math.min(280,1250/Math.max(count,x.total)));
+  x.settle=x.total===1?130:65;
+  if(viewReady&&G)View.hideTile(id,true);
+  if(!returnFrame)returnFrame=requestAnimationFrame(stepReturns);
+  return;
+ }
+}
+function stepReturns(now){
+ returnFrame=0;
+ const x=returnActive;if(!x)return;
+ if(!G||G.id!==x.game||screen!=='game'||covered()){clearReturns();return;}
+ const target=rackEls.get(x.move.id);
+ if(!target){cancelReturn(x.move.id);render();return;}
+ const b=target.getBoundingClientRect();
+ const end={x:b.left+b.width/2,y:b.top+b.height/2};
+ const start=x.from||View.project(x.move.r,x.move.c,.21+(G.board[x.move.r][x.move.c].length)*.26);
+ const elapsed=now-x.time,u=Math.max(0,Math.min(1,elapsed/x.flight));
+ // Reverse the forward flight: read the same arc and easing from end to beginning.
+ const forward=1-u,e=forward*forward*(3-2*forward),arc=Math.sin(Math.PI*forward);
+ const px=end.x+(start.x-end.x)*e,py=end.y+(start.y-end.y)*e-arc*Math.min(90,Math.max(40,window.innerHeight*.09));
+ const dir=x.index%2?1:-1;
+ const cellA=View.project(x.move.r,x.move.c,.21),cellB=View.project(x.move.r,x.move.c+1,.21);
+ const boardSize=Math.hypot(cellB.x-cellA.x,cellB.y-cellA.y);
+ const startScale=x.from?48/Math.max(1,b.width):Math.max(.35,Math.min(1.25,boardSize/Math.max(1,b.width)));
+ let sx=1+(startScale-1)*e*(1-.04*arc),sy=1+(startScale-1)*e*(1+.10*arc);
+ let lift=0;
+ if(u>=1){
+  if(!x.landed){
+   x.landed=true;Sound.play('place',0,.42);buzz(8);
+   target.classList.remove('returning');x.el.classList.add('landed');
+  }
+  const q=Math.max(0,Math.min(1,(elapsed-x.flight)/x.settle));
+  const squash=Math.sin(Math.PI*q);
+  sx=1+.12*squash;sy=1-.16*squash;lift=-Math.sin(Math.PI*q)*2;
+ }
+ x.el.style.visibility="visible";
+ x.el.style.transform='translate3d('+(px-b.width/2)+'px,'+(py-b.height/2+lift)+'px,0) rotate('+(u<1?dir*forward*18+dir*arc*8:0)+'deg) scale('+sx+','+sy+')';
+ x.el.querySelector('.return-rack').style.opacity=String(1-e);
+ x.el.querySelector('.return-pending').style.opacity=String(e);
+ if(elapsed>=x.flight+x.settle){
+  x.el.remove();returns.delete(x.move.id);returnActive=null;
+  target.classList.remove('returning');
+  nextReturn();
+  return;
+ }
+ returnFrame=requestAnimationFrame(stepReturns);
+}
+function returnToRack(ids,from=null){
+ if(!canAct())return;
+ const chosen=pending.filter(p=>ids.includes(p.id)).sort((a,b)=>a.r-b.r||a.c-b.c).reverse();
+ if(!chosen.length)return;
+ const set=new Set(chosen.map(p=>p.id));
+ pending=pending.filter(p=>!set.has(p.id));
+ $('#toast').hidden=true;clearTimeout(toastTimer);
+ save();
+ if(!viewReady||motionReduced()){
+  render();
+  for(const p of chosen){Sound.play('place',0,.42);}
+  buzz(8);
+ }else{
+  for(const [i,p] of chosen.entries()){
+   returns.set(p.id,{move:p,game:G.id,from,index:i,total:chosen.length,started:false,landed:false,el:null});
+   returnQueue.push(p.id);
+  }
+  if(!returnActive)nextReturn();
+  render();
+ }
+}
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden&&returns.size){clearReturns();if(G)render();}
+});
+
 function cancelPlayback(){
  const p=playback;if(!p)return;
  clearTimeout(p.timer);playback=null;
@@ -480,7 +599,8 @@ async function commit(action){if(canAct())await perform(action,G.turn);}
 async function perform(action,actor){
  if(!G||busy)return;
  const base=G,gen=generation;let next;
- try{next=E.apply(base,actor,action);}catch(e){toast(e.message);Sound.play('invalid');return;}
+ try{if(action.type==='play'&&E.VERSION!==VERSION)throw Error('The game and its rules are different versions. Open Options and check for updates.');
+  next=E.apply(base,actor,action);}catch(e){toast(e.message);Sound.play('invalid');return;}
  if(session.kind==='online'){
   busy=true;render();
   try{
@@ -494,7 +614,7 @@ async function perform(action,actor){
    busy=false;syncError=false;
   }catch(e){if(gen!==generation)return;busy=false;syncError=true;render();toast(e.message||'Could not save your turn.',4000);return;}
  }
- G=next;pending=[];selected=null;
+ clearReturns();G=next;pending=[];selected=null;
  const h=[...G.history].reverse().find(x=>x.type!=='adjust');
  if(action.type!=='play')Sound.play('paper');
  if(G.type==='local'&&!G.ended)handoff=true;
@@ -521,7 +641,7 @@ function runAI(g,p,hints=false){
  return new Promise((resolve,reject)=>{
   try{
    if(!worker){
-    worker=new Worker('./js/ai-worker.js');
+    worker=new Worker('./js/ai-worker.js?v='+VERSION);
     worker.onmessage=e=>{const j=jobs.get(e.data.id);if(j){jobs.delete(e.data.id);e.data.error?j.reject(Error(e.data.error)):j.resolve(e.data.result);}};
     worker.onerror=e=>{for(const j of jobs.values())j.reject(e);jobs.clear();worker?.terminate();worker=null;};
    }
@@ -590,7 +710,7 @@ function receive(s,force=false){
   // Finish the earlier visual sequence before installing the newer board.
   skipPlayback();
  }
- G=s;pending=[];selected=null;
+ clearReturns();G=s;pending=[];selected=null;
  const h=G.history.at(-1),old=prev.history.length;
  const incoming=G.history.length>old?[...G.history.slice(old)].reverse().find(x=>x.type==='play'&&x.player!==session.index):null;
  if(G.history.length>old&&h&&h.player!==session.index){
@@ -743,6 +863,8 @@ function rules(){
  '<div class="prose"><p><b>Make words on one shared board.</b> Your first word must cross the centre star. Later words must connect to the board. Every word, including crossing words, must be in the dictionary.</p>'+
  '<p><b>Stack to change a letter.</b> Place a tile on top of another to replace its visible letter. The resulting words must be valid. Stacking activates the bonus square underneath again.</p>'+
  '<p><b>Leave part of each word.</b> One play can never cover every letter of an existing word, across or down. At least one original letter of each changed word must stay visible.</p>'+
+ '<p><b>Change the letter.</b> A stacked tile must show a different letter from the tile underneath. You cannot cover a single letter that is not part of a word.</p>'+
+ '<p><b>One straight line.</b> All tiles in one play must be in a single row or a single column, whether you stack them or place them on empty squares.</p>'+
  '<p><b>Limit on covering letters.</b> In one play, you can cover at most '+esc(E.STACK_COVER_FRACTION===.5?'half':Math.round(E.STACK_COVER_FRACTION*100)+'%')+' of the letters in any existing word in a given direction, rounded down, with a minimum of 1. For example, cover at most '+E.coverLimit(3)+' letter'+(E.coverLimit(3)===1?'':'s')+' of a 3-letter word, '+E.coverLimit(4)+' of a 4-letter word, or '+E.coverLimit(6)+' of a 6-letter word. These limits also apply to crossing words.</p>'+
  '<p><b>Stack height.</b> A square can hold at most '+E.MAX_STACK_HEIGHT+' tiles, including the first tile. The computer, Word ideas and online games all follow these stacking rules.</p>'+
  '<p><b>Score.</b> Each tile shows its letter value. Bonus squares double or triple a letter or a whole word. Playing all seven tiles earns 50 extra points. Blanks score zero.</p>'+
@@ -771,7 +893,9 @@ function options(){
  '<label class="check"><input type="checkbox" id="opt-vibrate" '+(opts.vibrate?'checked':'')+'> Vibration</label>'+
  '<label class="check"><input type="checkbox" id="opt-flat" '+(opts.flat?'checked':'')+'> Keep the board in flat view</label>'+
  '<label class="check"><input type="checkbox" id="opt-reverse-twist" '+(opts.reverseTwist===true?'checked':'')+'> Reverse twist</label>'+
- '<div class="stack modal-gap"><button class="secondary" data-do="install">Install on this device</button></div><p class="fine">'+versionText()+'</p>','options');
+ '<div class="stack modal-gap"><button class="secondary" data-do="install">Install on this device</button><button class="secondary" data-do="check-update">Check for updates</button></div>'+
+ '<p class="fine" id="version-info">App: '+versionText()+'<br>Game rules engine: v'+esc(E.VERSION||'unknown')+'</p>'+
+ (E.VERSION!==VERSION?'<p role="alert">These versions do not match. Check for updates before playing.</p>':''),'options');
  for(const k of ['music','sfx'])$('#opt-'+k).oninput=e=>{opts[k]=+e.target.value;$('#'+k+'-out').textContent=opts[k];saveOpts();if(screen==='game'&&!document.hidden)Sound.start();};
  $('#opt-sfx').onchange=()=>Sound.play('pick');
  $('#opt-mute').onchange=e=>{opts.muted=e.target.checked;saveOpts();};
@@ -799,7 +923,7 @@ async function hint(){
  $('#modal-body').innerHTML=moves.length?'<p>Choose a suggestion to place it on the board. You can change it before playing.</p><div class="stack">'+moves.map((m,i)=>'<button class="hint-choice" data-hint="'+i+'"><b>'+esc(m.words.join(' · '))+'</b><span>'+m.score+' points</span></button>').join('')+'</div>':'<p>No move found. Try swapping tiles or passing.</p>';
  $$('[data-hint]').forEach(b=>b.onclick=()=>{
   if(!canAct()||G.rev!==rev)return closeModal();
-  const m=moves[+b.dataset.hint];pending=m.moves.map(x=>({...x,b:getTile(x.id).l==='_',p:G.turn}));
+  const m=moves[+b.dataset.hint];clearReturns();pending=m.moves.map(x=>({...x,b:getTile(x.id).l==='_',p:G.turn}));
   selected=null;closeModal();save();render();m.moves.forEach(x=>View.focusCell(x.r,x.c));
  });
 }
@@ -871,7 +995,9 @@ function finishDrag(){
  const cell=View.dropCell(d.x,d.y-(d.touch?38:0));
  if(cell&&canAct()){place(d.id,cell);return;}
  const tr=d.trayRect;
- if(d.fromBoard&&d.x>=tr.left&&d.x<=tr.right&&d.y>=tr.top&&d.y<=tr.bottom){pending=pending.filter(p=>p.id!==d.id);Sound.play('pick');save();}
+ if(d.fromBoard&&d.x>=tr.left&&d.x<=tr.right&&d.y>=tr.top&&d.y<=tr.bottom){
+  returnToRack([d.id],{x:d.x,y:d.y-(d.touch?38:0)});return;
+ }
  render();
 }
 function cancelDrag(){if(!drag)return;const id=drag.id;drag=null;resetRack();if(viewReady)View.hideTile(id,false);}
@@ -879,6 +1005,7 @@ let rackPress=null,suppressClick=false;
 $('#rack').addEventListener('pointerdown',e=>{
  const el=e.target.closest('.rack-tile');if(!el||el.disabled||!canReorder()||rackPress||drag)return;
  if(e.pointerType==='mouse'&&e.button!==0)return;
+ if(returns.has(+el.dataset.id)){cancelReturn(+el.dataset.id);render();}
  rackPress={id:+el.dataset.id,pointerId:e.pointerId,x:e.clientX,y:e.clientY,touch:e.pointerType!=='mouse'};
  try{el.setPointerCapture(e.pointerId);}catch{}
 });
@@ -905,7 +1032,7 @@ function initView(){
   reverseTwist:()=>opts.reverseTwist===true,
   canDrag:()=>canAct(),wantsHover:()=>canAct()&&selected!==null,
   height:(r,c)=>G?G.board[r][c].length+(pending.some(p=>p.id!==drag?.id&&p.r===r&&p.c===c)?1:0):0,
-  dragStart:(hit,e)=>beginDrag(hit.id,e.clientX,e.clientY,true,e.pointerType!=='mouse'),
+  dragStart:(hit,e)=>{if(pending.some(p=>p.id===hit.id))beginDrag(hit.id,e.clientX,e.clientY,true,e.pointerType!=='mouse');},
   dragMove:(x,y)=>moveDrag(x,y),dragEnd:()=>finishDrag(),
   dragCancel:()=>{cancelDrag();if(G)render();},
   frame:dt=>{if(drag?.mode==='board'&&View.autoPan(dt,drag.x,drag.y))View.showHover(View.dropCell(drag.x,drag.y-(drag.touch?38:0)));},
@@ -913,7 +1040,7 @@ function initView(){
    if(!cell)return false;cursor={r:cell.r,c:cell.c};
    if(canAct()){
     if(selected!==null){place(selected,cell);return true;}
-    if(cell.pending){pending=pending.filter(p=>p.id!==cell.id);Sound.play('pick');save();render();return true;}
+    if(cell.pending){if(pending.some(p=>p.id===cell.id))returnToRack([cell.id]);return true;}
    }
    const st=G.board[cell.r][cell.c];if(st.length>1)toast('Stack from the bottom: '+st.map(t=>t.l).join(' → '),1800);
    return false;
@@ -956,7 +1083,7 @@ async function action(a){
   if(p.rack.length>1){let n=0;do{E.shuffle(p.rack);}while(p.rack.map(t=>t.id).join(',')===old&&++n<8);}
   Sound.play('paper');save();return renderRack();
  }
- case 'recall':if(canAct()){pending=[];selected=null;Sound.play('pick');save();render();}return;
+ case 'recall':if(canAct()){selected=null;returnToRack(pending.map(p=>p.id));render();}return;
  case 'swap':return swapModal();
  case 'pass':if(canAct())return confirmBox('Pass this turn?','Any tiles you have not played will return to your rack.','Pass turn',()=>commit({type:'pass'}));return;
  case 'submit':if(canAct()&&pending.length)return commit({type:'play',moves:pending.map(p=>({id:p.id,r:p.r,c:p.c,l:p.l}))});return;
@@ -976,7 +1103,8 @@ async function action(a){
   const players=old.players.map(p=>({name:p.name,ai:p.ai}));if(players.length>1)players.push(players.shift());
   local=null;return openGame(E.create({type:old.type,mode:old.mode,difficulty:old.difficulty,players}),{kind:'local'});
  }
- case 'update':save();updating=true;if(swReg?.waiting)swReg.waiting.postMessage({type:'SKIP_WAITING'});else location.reload();return;
+ case 'update':return updateGame(false);
+ case 'check-update':return updateGame(true);
  }
 }
 document.addEventListener('click',e=>{
@@ -1000,7 +1128,7 @@ document.addEventListener('keydown',e=>{
  if(k===' '){
   if(e.target.closest('button'))return;e.preventDefault();
   if(selected!==null)place(selected,cursor);
-  else if(canAct()){pending=pending.filter(p=>!(p.r===cursor.r&&p.c===cursor.c));save();render();}
+  else if(canAct()){returnToRack(pending.filter(p=>p.r===cursor.r&&p.c===cursor.c).map(p=>p.id));}
   return;
  }
  if(/^[1-7]$/.test(k)){if(canAct()){const t=G.players[viewer()].rack[+k-1];if(t&&!pending.some(p=>p.id===t.id)){selected=t.id;renderRack(false);renderPreview();}}return;}
@@ -1021,6 +1149,7 @@ document.addEventListener('pointerout',e=>{
 
 async function boot(){
  $$('.version').forEach(e=>e.textContent=versionText());
+ if(E.VERSION!==VERSION)showUpdate();
  $$('.toolset').forEach(el=>el.innerHTML='<button class="icon" data-do="mute" aria-label="Mute sound"></button><button class="icon" data-do="fullscreen" aria-label="Full screen"></button>');
  updateFullscreen();Sound.apply();
  try{await Promise.race([Promise.all([document.fonts.load('700 20px "Zilla Slab"'),document.fonts.load('400 40px "Titan One"'),document.fonts.load('16px Onest')]),new Promise(r=>setTimeout(r,1500))]);}catch{}
@@ -1048,15 +1177,71 @@ document.addEventListener('visibilitychange',async()=>{
 window.addEventListener('online',()=>screen==='game'?sync():refreshHome());
 document.addEventListener('fullscreenchange',updateFullscreen);
 window.addEventListener('resize',()=>{abortRack();if(viewReady&&screen==='game')requestAnimationFrame(()=>View.resize());});
+let refreshing=false,updateChecking=false;
+function reloadUpdated(){
+ if(refreshing)return;
+ refreshing=true;save();location.reload();
+}
+function showUpdate(){$('#update').hidden=false;}
+async function updateGame(manual=false){
+ if(updateChecking)return;
+ if(busy){toast('Saving your turn… Try updating again in a moment.');return;}
+ updateChecking=true;save();
+ try{
+  if(!('serviceWorker' in navigator)){if(!manual)reloadUpdated();else toast('This browser is loading '+versionText()+'.');return;}
+  const reg=swReg||await navigator.serviceWorker.getRegistration('./');
+  if(!reg){if(!manual)reloadUpdated();else toast('Updates are not available offline. Reconnect and try again.');return;}
+  swReg=reg;
+  try{await reg.update();}catch(err){
+   if(!reg.waiting){toast('Could not check for updates. Reconnect and try again.');return;}
+  }
+  const installing=reg.installing;
+  if(installing)await new Promise(resolve=>{
+   const timer=setTimeout(finish,12000);
+   function finish(){clearTimeout(timer);installing.removeEventListener('statechange',changed);resolve();}
+   function changed(){if(['installed','activated','redundant'].includes(installing.state))finish();}
+   installing.addEventListener('statechange',changed);changed();
+  });
+  if(busy){toast('Saving your turn… Try updating again in a moment.');return;}
+  if(reg.waiting){
+   updating=true;
+   const waiting=reg.waiting;
+   waiting.postMessage({type:'SKIP_WAITING'});
+   setTimeout(()=>{if(!refreshing){if(waiting.state==='activated')reloadUpdated();else toast('The update is taking longer than expected. Please try again.');}},5000);
+   return;
+  }
+  if(!manual||E.VERSION!==VERSION){reloadUpdated();return;}
+  // The active worker may already be newer than this open page.
+  const keys=(await caches.keys()).filter(k=>k.startsWith('word-stacker-v'));
+  if(keys.some(k=>k!=='word-stacker-v'+VERSION)){reloadUpdated();return;}
+  if(installing?.state==='redundant'){toast('The update could not finish. Please try again shortly.');return;}
+  toast('You have the latest version: v'+VERSION+'.');
+ }catch(err){toast('Could not update the game. Reconnect and try again.');}
+ finally{updateChecking=false;}
+}
 if('serviceWorker' in navigator){
  window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'}).then(reg=>{
-  swReg=reg;const ready=()=>{if(reg.waiting&&navigator.serviceWorker.controller)$('#update').hidden=false;};
-  ready();reg.addEventListener('updatefound',()=>reg.installing?.addEventListener('change',ready));
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)reg.update().catch(()=>{});});
+  swReg=reg;
+  const ready=()=>{
+   if(reg.waiting&&navigator.serviceWorker.controller)showUpdate();
+  };
+  ready();
+  reg.addEventListener('updatefound',()=>reg.installing?.addEventListener('statechange',ready));
+  const check=()=>{if(!document.hidden&&navigator.onLine!==false)reg.update().catch(()=>{});};
+  check();
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)check();});
+  window.addEventListener('online',check);
+  window.addEventListener('focus',check);
+  window.addEventListener('pageshow',e=>{if(e.persisted)check();});
+  setInterval(check,5*60*1000);
  }).catch(e=>console.warn('Offline support unavailable',e)));
- let refreshing=false;
- navigator.serviceWorker.addEventListener('controllerchange',()=>{if(updating&&!refreshing){refreshing=true;location.reload();}});
+ let hadController=!!navigator.serviceWorker.controller;
+ navigator.serviceWorker.addEventListener('controllerchange',()=>{
+  if(updating){reloadUpdated();return;}
+  if(hadController)showUpdate();
+  hadController=true;
+ });
 }
-window.WordStacker={get animating(){return !!playback;},get game(){return G;},get pending(){return pending;},get busy(){return busy;},version:VERSION};
+window.WordStacker={engineVersion:E.VERSION,get returning(){return [...returns.values()].map(x=>({id:x.move.id,started:x.started,landed:x.landed}));},get animating(){return !!playback;},get game(){return G;},get pending(){return pending;},get busy(){return busy;},version:VERSION};
 boot();
 })();

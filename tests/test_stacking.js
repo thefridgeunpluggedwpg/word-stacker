@@ -74,6 +74,19 @@ const P=(r,c,l)=>({r,c,l});
  bad.history.push({type:'play',player:0,score:0,cells:[[6,4],[6,5]],words:[]});
  assert.match(E.incomingStackingError(three,bad),/only cover 1 letter of CAT/);
 }
+{
+ const lone=board(['A']);
+ const v=E.validate(lone,[P(6,4,'D'),P(6,5,'O')]);
+ assert.equal(v.ok,false);
+ assert.match(v.reason,/single letter A/);
+ const word=board(['TO']);
+ assert.equal(E.validate(word,[P(6,4,'D')]).ok,true);
+ const vertical=board(['T','O']);
+ assert.equal(E.validate(vertical,[P(6,4,'D')]).ok,true);
+ assert.match(E.validate(word,[P(6,4,'T')]).reason,/must change/);
+ assert.match(E.validate(word,[P(6,4,'D'),P(5,4,'A'),P(6,6,'X')]).reason,/straight line/);
+ assert.match(E.validate(word,[P(6,4,'A'),P(6,5,'S')]).reason,/cannot cover every letter/);
+}
 console.log('Rule and incoming-state checks passed.');
 
 function audit(g,moves){

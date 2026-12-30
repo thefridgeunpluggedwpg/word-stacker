@@ -1,8 +1,22 @@
 'use strict';
-const CACHE='word-stacker-v2.3.0';
-const ASSETS=['./','./index.html','./icons/favicon.ico','./icons/favicon-32.png','./assets/fonts/titan-one.woff2','./assets/share-v21.png','./assets/logo.png','./style.css','./manifest.webmanifest','./vendor/three.min.js','./js/engine.js','./js/net.js','./js/view.js','./js/app.js','./js/ai-worker.js','./assets/data/dictionary.txt','./assets/fonts/onest.woff2','./assets/fonts/zilla-bold.woff2','./icons/apple-touch-icon.png','./icons/icon-192.png','./icons/icon-512.png','./icons/icon-maskable-512.png',
+const RELEASE='2.3.1';
+const CACHE='word-stacker-v'+RELEASE;
+const BASE_ASSETS=['./','./index.html','./icons/favicon.ico','./icons/favicon-32.png','./assets/fonts/titan-one.woff2','./assets/share-v21.png','./assets/logo.png','./style.css','./manifest.webmanifest','./vendor/three.min.js','./js/engine.js','./js/net.js','./js/view.js','./js/app.js','./js/ai-worker.js','./assets/data/dictionary.txt','./assets/fonts/onest.woff2','./assets/fonts/zilla-bold.woff2','./icons/apple-touch-icon.png','./icons/icon-192.png','./icons/icon-512.png','./icons/icon-maskable-512.png',
 ...['pick-1','pick-2','pick-3','place-1','place-2','stack-1','stack-2','paper-1','paper-2','paper-3','invalid-1','bell-1','bell-2','bell-3'].map(n=>'./assets/sfx/'+n+'.mp3')];
-self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS.map(u=>new Request(u,{cache:'reload'}))))));
+const CODE=new Set(['./style.css','./vendor/three.min.js','./js/engine.js','./js/net.js','./js/view.js','./js/app.js','./js/ai-worker.js']);
+const ASSETS=BASE_ASSETS.map(u=>CODE.has(u)?u+'?v='+RELEASE:u);
+self.addEventListener('install',e=>e.waitUntil((async()=>{
+ const c=await caches.open(CACHE);
+ try{
+  await c.addAll(ASSETS.map(u=>new Request(u,{cache:'reload'})));
+  const engine=await (await c.match('./js/engine.js?v='+RELEASE)).text();
+  const app=await (await c.match('./js/app.js?v='+RELEASE)).text();
+  const html=await (await c.match('./index.html')).text();
+  if(!engine.includes("const ENGINE_VERSION='"+RELEASE+"'")||
+     !app.includes("const VERSION='"+RELEASE+"'")||
+     !html.includes('./js/engine.js?v='+RELEASE))throw Error('Update files do not match. Try again shortly.');
+ }catch(err){await caches.delete(CACHE);throw err;}
+})()));
 self.addEventListener('message',e=>{if(e.data?.type==='SKIP_WAITING')self.skipWaiting();});
 self.addEventListener('activate',e=>e.waitUntil((async()=>{
  for(const k of await caches.keys())if(k.startsWith('word-stacker-')&&k!==CACHE)await caches.delete(k);
@@ -15,10 +29,24 @@ self.addEventListener('fetch',e=>{
  e.respondWith((async()=>{
   const cache=await caches.open(CACHE);
   if(req.mode==='navigate'){
+   // Serve the page belonging to this activated release, together with its assets.
    const hit=await cache.match('./index.html');if(hit)return hit;
-   try{return await fetch(req);}catch(err){throw err;}
+   return fetch(req,{cache:'no-store'});
   }
-  const hit=await cache.match(req,{ignoreSearch:true});if(hit)return hit;
+  const code=/\.(js|css)$/.test(url.pathname);
+  if(code&&url.search){
+   // Never substitute another release's script or stylesheet.
+   const hit=await cache.match(req);
+   if(hit)return hit;
+   return fetch(req,{cache:'no-store'});
+  }
+  const hit=await cache.match(req,{ignoreSearch:!code});if(hit)return hit;
+  if(code){
+   for(const request of await cache.keys()){
+    const key=new URL(request.url);
+    if(key.pathname===url.pathname&&key.search==='?v='+RELEASE)return cache.match(request);
+   }
+  }
   const res=await fetch(req);
   if(res.ok&&res.status===200&&res.type==='basic')await cache.put(url.origin+url.pathname,res.clone());
   return res;

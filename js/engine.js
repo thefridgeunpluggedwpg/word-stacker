@@ -1,5 +1,6 @@
 'use strict';
 const E=(()=>{
+const ENGINE_VERSION='2.3.1';
 const L={A:[9,1],B:[2,3],C:[2,3],D:[4,2],E:[12,1],F:[2,4],G:[3,3],H:[2,4],I:[9,1],J:[1,8],K:[1,5],L:[4,1],M:[2,3],N:[6,1],O:[8,1],P:[2,3],Q:[1,10],R:[6,1],S:[4,1],T:[6,1],U:[4,1],V:[2,4],W:[2,4],X:[1,8],Y:[2,4],Z:[1,10],_:[2,0]};
 const P=Array.from({length:15},()=>Array(15).fill(0));
 const marks={4:[[0,0],[0,7]],3:[[1,1],[2,2],[3,3],[4,4]],2:[[1,5],[1,9],[5,5]],1:[[0,3],[2,6],[3,7],[6,6]]};
@@ -56,7 +57,11 @@ function stackingError(g,pending){
   const stack=g.board[p.r]?.[p.c];
   if(!stack)continue;
   if(stack.length>=MAX_STACK_HEIGHT)return 'This stack is already '+MAX_STACK_HEIGHT+' tiles high. Choose another square.';
-  if(stack.length)covered.add(p.r*15+p.c);
+  if(stack.length){
+   if(p.l!==undefined&&String(stack[stack.length-1].l).toUpperCase()===String(p.l).toUpperCase())
+    return 'A stacked tile must change the letter underneath.';
+   covered.add(p.r*15+p.c);
+  }
  }
  if(!covered.size)return '';
  const checked=new Set();
@@ -74,7 +79,16 @@ function stackingError(g,pending){
     if(covered.has(r*15+c))count++;
     r+=dr;c+=dc;
    }
-   if(word.length<2||!count)continue;
+   if(!count)continue;
+   if(word.length===1){
+    // A tile ends a perpendicular run by itself; only reject it if it belongs to no word.
+    if(dr===0&&dc===1){
+     const a=p.r,b=p.c;
+     const adjacent=[[-1,0],[1,0],[0,-1],[0,1]].some(([y,x])=>inside(a+y,b+x)&&top(g,a+y,b+x));
+     if(!adjacent)return 'You cannot cover the single letter '+word+'. Place your tile beside it instead.';
+    }
+    continue;
+   }
    const limit=coverLimit(word.length);
    if(count>=word.length)return 'You cannot cover every letter of '+word+'. Leave at least one original letter visible; you can cover only '+limit+' letter'+(limit===1?'':'s')+' of '+word+' in one play.';
    if(count>limit)return 'You can only cover '+limit+' letter'+(limit===1?'':'s')+' of '+word+' in one play.';
@@ -110,17 +124,26 @@ function incomingStackingError(prev,next){
    pending.push({r,c,l:t.l});
   }
   if(new Set(pending.map(p=>p.r+','+p.c)).size!==pending.length)return 'The received move is invalid.';
-  const err=stackingError(g,pending);if(err)return err;
+  const err=lineError(pending)||stackingError(g,pending);if(err)return err;
   for(const p of pending)board[p.r][p.c].push(next.board[p.r][p.c][board[p.r][p.c].length]);
  }
  for(let r=0;r<15;r++)for(let c=0;c<15;c++)
   if(board[r][c].length!==next.board[r][c].length)return 'The received board contains unrecorded tiles.';
  return '';
 }
+function lineError(pending){
+ if(!pending.length)return 'Place a tile on the board.';
+ if(pending.some(p=>!p||!Number.isInteger(p.r)||!Number.isInteger(p.c)||!inside(p.r,p.c)||typeof p.l!=='string'||!/^[A-Z]$/.test(p.l)))return 'That placement is not allowed.';
+ if(new Set(pending.map(p=>p.r+','+p.c)).size!==pending.length)return 'Only one new tile per square.';
+ const row=pending.every(p=>p.r===pending[0].r),col=pending.every(p=>p.c===pending[0].c);
+ if(!row&&!col)return 'Place your tiles in one straight line.';
+ return '';
+}
 function validate(g,pending){
+ const lineIssue=lineError(pending);
+ if(!pending.length||(lineIssue==='That placement is not allowed.'))return {ok:false,reason:lineIssue,words:[]};
  const fail=reason=>({ok:false,reason,words:collect(g,pending)});
- if(!pending.length)return {ok:false,reason:'Place a tile on the board.',words:[]};
- if(pending.some(p=>!inside(p.r,p.c)||!/^[A-Z]$/.test(p.l)))return {ok:false,reason:'That placement is not allowed.',words:[]};
+ if(lineIssue)return fail(lineIssue);
  if(new Set(pending.map(p=>p.r+','+p.c)).size!==pending.length)return fail('Only one new tile per square.');
  const row=pending.every(p=>p.r===pending[0].r),col=pending.every(p=>p.c===pending[0].c);
  if(!row&&!col)return fail('Place your tiles in one straight line.');
@@ -323,5 +346,5 @@ function chooseAI(g,player){
  const m=pool[Math.floor(Math.random()*pool.length)];
  return {type:'play',moves:m.moves};
 }
-return {L,P,STACK_COVER_FRACTION,MAX_STACK_HEIGHT,coverLimit,stackingError,incomingStackingError,create,apply,validate,collect,score,setWords,value,top,findMoves,chooseAI,shuffle,clone,has:w=>words.has(w),count:()=>words.size};
+return {VERSION:ENGINE_VERSION,lineError,L,P,STACK_COVER_FRACTION,MAX_STACK_HEIGHT,coverLimit,stackingError,incomingStackingError,create,apply,validate,collect,score,setWords,value,top,findMoves,chooseAI,shuffle,clone,has:w=>words.has(w),count:()=>words.size};
 })();

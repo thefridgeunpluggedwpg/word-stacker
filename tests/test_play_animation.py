@@ -1,3 +1,4 @@
+import re
 
 import json, time, sys
 from playwright.sync_api import sync_playwright
@@ -37,7 +38,7 @@ with sync_playwright() as p:
   c=b.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,device_scale_factor=1,
                   service_workers='block',reduced_motion='reduce' if reduced else 'no-preference')
   c.add_init_script(INIT)
-  if mock:c.route('**/js/net.js',lambda route:route.fulfill(status=200,content_type='text/javascript',body=MOCK))
+  if mock:c.route(re.compile(r'.*/js/net\.js(?:\?.*)?$'),lambda route:route.fulfill(status=200,content_type='text/javascript',body=MOCK))
   pg=c.new_page();pg.set_default_timeout(15000)
   pg.on('pageerror',lambda e:errors.append(str(e)))
   pg.goto(URL);pg.wait_for_function('document.documentElement.dataset.ready==="true"')
