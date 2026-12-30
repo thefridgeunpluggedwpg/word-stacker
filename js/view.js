@@ -654,7 +654,6 @@ function reset(animateReset=true){
 }
 function rotate(delta){target.yaw+=delta;if(target.zoom<1.25&&!flat)target.zoom=1.65;dirty=true;}
 function setFlat(v){flat=!!v;dirty=true;updateCamera();}
-function yawSign(){return (flat||cam.zoom<1.12)?1:-1;}
 function normalizeAngle(a){while(a>Math.PI)a-=Math.PI*2;while(a< -Math.PI)a+=Math.PI*2;return a;}
 function pair(){const [a,b]=[...pointers.values()];return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.hypot(b.x-a.x,b.y-a.y),a:Math.atan2(b.y-a.y,b.x-a.x)};}
 function bind(){
@@ -698,7 +697,7 @@ function bind(){
       if(after){cam.x+=anchor.x-after.x;cam.z+=anchor.z-after.z;}
     }
     const da=normalizeAngle(p.a-q.a);
-    cam.yaw+=yawSign()*da;target.yaw=cam.yaw;
+    cam.yaw-=da;target.yaw=cam.yaw;
     if(cam.zoom>1.01&&cam.zoom<=MAX)constrain(cam);
     else if(cam.zoom<=1.01){cam.x*=.85;cam.z*=.85;}
     Object.assign(target,{x:cam.x,z:cam.z});
@@ -716,7 +715,7 @@ function bind(){
    const d=pan(dx,dy),now=performance.now();
    gesture.samples.push({...d,now});if(gesture.samples.length>5)gesture.samples.shift();
   }else if(gesture.type==='orbit'){
-   target.yaw+=yawSign()*dx*.009;cam.yaw=target.yaw;
+   target.yaw-=dx*.009;cam.yaw=target.yaw;
    if(!flat&&target.zoom<1.3){target.zoom=1.65;}
    dirty=true;updateCamera();
   }
@@ -762,7 +761,7 @@ function bind(){
  canvas.addEventListener('wheel',e=>{
   e.preventDefault();refreshRect();
   const unit=e.deltaMode===1?16:e.deltaMode===2?h:1;
-  if(e.shiftKey){target.yaw+=yawSign()*e.deltaY*unit*.003;dirty=true;return;}
+  if(e.shiftKey){target.yaw-=e.deltaY*unit*.003;dirty=true;return;}
   const delta=(e.deltaY||0)*unit;
   // Trackpad pinch is delivered as a ctrl+wheel event.
   const sensitivity=e.ctrlKey?.012:.0022;
