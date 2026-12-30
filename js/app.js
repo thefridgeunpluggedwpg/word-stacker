@@ -1,6 +1,6 @@
 'use strict';
 (()=>{
-const VERSION='2.3.2',CHANNEL='live';
+const VERSION='2.3.3',CHANNEL='live';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={
@@ -253,6 +253,9 @@ function render(cells=null){
    .map(x=>({...x.move,returning:true}));
   View.sync(G,[...pending,...waiting],drag?.fromBoard?drag.id:null);if(cells)View.animate(cells);
  }
+ $('#game').classList.toggle('finished',!!G.ended);
+ $('#finished-bar').hidden=!G.ended;
+ if(G.ended){handoff=false;$('#handoff').hidden=true;}
  const acting=canAct();
  $('#recall').disabled=!acting||!pending.length;$('#swap').disabled=!acting||G.bag.length<7;$('#pass').disabled=!acting;
  $('.shuffle').disabled=!canReorder();$('#flat-btn').setAttribute('aria-pressed',String(opts.flat));
@@ -885,6 +888,10 @@ window.WS=null;
 /* PART TWO */
 
 function openModal(title,html,kind=''){
+ const finished=typeof screen!=='undefined'&&screen==='game'&&!!G?.ended;
+ if(finished&&!['result','menu'].includes(kind)){
+  html+='<div class="finished-modal-exit"><button class="primary exit-main" data-do="home">Exit to menu</button></div>';
+ }
  const d=$('#modal');modalKind=kind;d.dataset.kind=kind;$('#modal-title').textContent=title;$('#modal-body').innerHTML=html;
  $('#control-pop').hidden=true;if(!d.open)d.showModal();
 }
@@ -916,12 +923,13 @@ function resultText(){
 }
 function showResult(){
  if(!G?.ended)return;
- const sorted=G.players.slice().sort((a,b)=>b.score-a.score);
+ const sorted=G.players.map((p,i)=>({...p,i})).sort((a,b)=>b.score-a.score);
  let best=null;for(const h of G.history)if(h.type==='play'&&(!best||h.score>best.score))best=h;
  openModal(G.winners.length>1?'It’s a tie':G.players[G.winners[0]].name+' wins!',
- '<ol class="results">'+sorted.map(p=>'<li><span>'+esc(p.name)+'</span><b>'+p.score+'</b></li>').join('')+'</ol>'+
- (best?'<p>Best turn: <b>'+esc(best.words.map(w=>w.word).join(', '))+'</b> by '+esc(G.players[best.player].name)+', '+best.score+' points.</p>':'')+
- '<div class="stack"><button class="primary" data-do="rematch">'+(G.type==='online'?'Create a rematch room':'Play again')+'</button><button class="secondary" data-do="share-score">Share score</button><button class="secondary" data-do="close">View board</button><button class="secondary" data-do="home">Main menu</button></div>','result');
+ '<div class="end-screen"><div class="end-summary"><p class="end-label">Final scores</p><ol class="results">'+sorted.map(p=>'<li class="'+(G.winners.includes(p.i)?'end-winner':'')+'"><span>'+esc(p.name)+(G.winners.includes(p.i)?' <em>★</em>':'')+'</span><b>'+p.score+'</b></li>').join('')+'</ol>'+
+ (best?'<p class="end-best">Best turn: <b>'+esc(best.words.map(w=>w.word).join(', '))+'</b> by '+esc(G.players[best.player].name)+', '+best.score+' points.</p>':'')+
+ '</div><div class="end-actions"><button class="primary exit-main" data-do="home">Exit to menu</button>'+
+ '<div class="end-secondary"><button class="secondary" data-do="rematch">Rematch</button><button class="secondary" data-do="share-score">Share score</button><button class="secondary end-view" data-do="close">View board</button></div></div></div>','result');
 }
 function confirmBox(title,text,label,cb){
  openModal(title,'<p>'+text+'</p><div class="stack"><button class="primary" id="confirm-action">'+label+'</button><button class="secondary" data-do="close">Cancel</button></div>','confirm');
@@ -973,6 +981,16 @@ function options(){
  $('#opt-flat').onchange=e=>{opts.flat=e.target.checked;if(viewReady)View.setFlat(opts.flat);saveOpts();if(G)render();};
 }
 function menu(){
+ const ended=!!G?.ended;
+ if(ended){
+  openModal('Game menu','<div class="stack finished-menu"><button class="primary exit-main" data-do="home">Exit to menu</button>'+
+  '<button class="secondary" data-do="result">Final scores</button><button class="secondary" data-do="close">View board</button>'+
+  (session.kind==='online'?'<button class="secondary" data-do="room">Room '+esc(session.code)+'</button>':'')+
+  '<button class="secondary" data-do="history">Score history</button><button class="secondary" data-do="last">Show last move</button>'+
+  '<button class="secondary" data-do="controls">Controls</button><button class="secondary" data-do="rules">How to play</button><button class="secondary" data-do="options">Options</button>'+
+  '</div><p class="fine">'+versionText()+'</p>','menu');
+  return;
+ }
  openModal('Game menu','<div class="stack"><button class="primary" data-do="close">Back to board</button>'+
  (session.kind==='online'?'<button class="secondary" data-do="room">Room '+esc(session.code)+' and invitation</button>':'')+
  '<button class="secondary" data-do="history">Score history</button><button class="secondary" data-do="last">Show last move</button>'+
