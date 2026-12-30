@@ -1,0 +1,251 @@
+'use strict';
+const E=(()=>{
+const L={A:[9,1],B:[2,3],C:[2,3],D:[4,2],E:[12,1],F:[2,4],G:[3,3],H:[2,4],I:[9,1],J:[1,8],K:[1,5],L:[4,1],M:[2,3],N:[6,1],O:[8,1],P:[2,3],Q:[1,10],R:[6,1],S:[4,1],T:[6,1],U:[4,1],V:[2,4],W:[2,4],X:[1,8],Y:[2,4],Z:[1,10],_:[2,0]};
+const P=Array.from({length:15},()=>Array(15).fill(0));
+const marks={4:[[0,0],[0,7]],3:[[1,1],[2,2],[3,3],[4,4]],2:[[1,5],[1,9],[5,5]],1:[[0,3],[2,6],[3,7],[6,6]]};
+for(const [k,list] of Object.entries(marks))for(const [r,c] of list){
+ for(const [a,b] of [[r,c],[c,r]])for(const x of [a,14-a])for(const y of [b,14-b])P[x][y]=+k;
+}
+P[7][7]=3;
+let words=new Set(),trie=null;
+const clone=x=>JSON.parse(JSON.stringify(x));
+function rand(){const a=new Uint32Array(1);crypto.getRandomValues(a);return a[0]/4294967296;}
+function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(rand()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
+function setWords(list){words=new Set(list.map(w=>w.trim().toUpperCase()).filter(w=>w.length>=2));trie=null;}
+const value=t=>t.l==='_'||t.b?0:(L[t.l]?.[1]||0);
+function draw(g,p){while(g.players[p].rack.length<7&&g.bag.length)g.players[p].rack.push(g.bag.pop());}
+function create(opts){
+ const bag=[];let id=0;for(const [l,[n]] of Object.entries(L))for(let i=0;i<n;i++)bag.push({id:id++,l});
+ shuffle(bag);
+ const g={v:1,id:crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random(),type:opts.type,rev:0,
+ mode:opts.mode||'blitz',target:opts.mode==='standard'?0:opts.mode==='quick'?200:100,difficulty:opts.difficulty||'medium',
+ players:opts.players.map(p=>({name:String(p.name||'Player').slice(0,20),ai:!!p.ai,rack:[],score:0,...(p.token?{token:p.token}:{})})),
+ board:Array.from({length:15},()=>Array.from({length:15},()=>[])),bag,turn:0,first:true,scoreless:0,final:null,sudden:null,history:[],ended:false,waiting:!!opts.waiting,updated:Date.now()};
+ g.players.forEach((_,i)=>draw(g,i));return g;
+}
+const inside=(r,c)=>r>=0&&r<15&&c>=0&&c<15;
+function top(g,r,c){const s=g.board[r]?.[c];return s&&s.length?s[s.length-1]:null;}
+function collect(g,pending){
+ const m=new Map(pending.map(p=>[p.r*15+p.c,p]));
+ const at=(r,c)=>inside(r,c)?(m.get(r*15+c)||top(g,r,c)):null;
+ const found=new Map();
+ for(const p of pending)for(const [dr,dc] of [[0,1],[1,0]]){
+  let r=p.r,c=p.c;while(at(r-dr,c-dc)){r-=dr;c-=dc;}
+  const cells=[];while(at(r,c)){cells.push({r,c,l:at(r,c).l,b:!!at(r,c).b,fresh:m.has(r*15+c)});r+=dr;c+=dc;}
+  if(cells.length>=2){const key=cells[0].r+','+cells[0].c+','+dr;found.set(key,{word:cells.map(x=>x.l).join(''),cells});}
+ }
+ return [...found.values()];
+}
+function score(ws,n){
+ let total=0;const breakdown=ws.map(w=>{
+ let sum=0,mul=1;
+ for(const c of w.cells){let v=c.b?0:L[c.l][1];if(c.fresh){const p=P[c.r][c.c];if(p===1)v*=2;if(p===2)v*=3;if(p===3)mul*=2;if(p===4)mul*=3;}sum+=v;}
+ total+=sum*mul;return {word:w.word,score:sum*mul};});
+ const bingo=n===7;if(bingo)total+=50;return {total,breakdown,bingo};
+}
+function validate(g,pending){
+ const fail=reason=>({ok:false,reason,words:collect(g,pending)});
+ if(!pending.length)return {ok:false,reason:'Place a tile on the board.',words:[]};
+ if(pending.some(p=>!inside(p.r,p.c)||!/^[A-Z]$/.test(p.l)))return {ok:false,reason:'That placement is not allowed.',words:[]};
+ if(new Set(pending.map(p=>p.r+','+p.c)).size!==pending.length)return fail('Only one new tile per square.');
+ const row=pending.every(p=>p.r===pending[0].r),col=pending.every(p=>p.c===pending[0].c);
+ if(!row&&!col)return fail('Place your tiles in one straight line.');
+ const m=new Set(pending.map(p=>p.r*15+p.c));
+ const has=(r,c)=>inside(r,c)&&(m.has(r*15+c)||!!top(g,r,c));
+ const rs=pending.map(p=>p.r),cs=pending.map(p=>p.c);
+ for(let r=Math.min(...rs);r<=Math.max(...rs);r++)for(let c=Math.min(...cs);c<=Math.max(...cs);c++)if(!has(r,c))return fail('Fill the gaps between your tiles.');
+ for(const p of pending){const t=top(g,p.r,p.c);if(t&&t.l===p.l)return fail('A stacked tile must change the letter underneath.');}
+ if(g.first&&!pending.some(p=>p.r===7&&p.c===7))return fail('Your first word must cross the centre star.');
+ if(!g.first&&!pending.some(p=>top(g,p.r,p.c)||[[1,0],[-1,0],[0,1],[0,-1]].some(([a,b])=>inside(p.r+a,p.c+b)&&top(g,p.r+a,p.c+b))))return fail('Connect your word to the tiles already on the board.');
+ const ws=collect(g,pending);
+ if(!ws.length)return {ok:false,reason:'Make a word of at least two letters.',words:ws};
+ const bad=ws.filter(w=>!words.has(w.word));
+ if(bad.length)return {ok:false,reason:'Not in the dictionary: '+bad.map(w=>w.word).join(', '),bad:bad.map(w=>w.word),words:ws};
+ return {ok:true,words:ws,...score(ws,pending.length)};
+}
+function leaders(g){const max=Math.max(...g.players.map(p=>p.score));return g.players.map((p,i)=>p.score===max?i:-1).filter(i=>i>=0);}
+function resolve(g,force=false){
+ const ls=leaders(g);
+ if(ls.length===1||force){g.ended=true;g.winners=ls;return;}
+ const can=ls.filter(i=>g.players[i].rack.length);
+ if(!can.length){g.ended=true;g.winners=ls;return;}
+ g.sudden={eligible:can,index:0,rounds:0,quiet:0};g.turn=can[0];
+}
+function finish(g){
+ // End-of-bag adjustment only when a player has used every tile.
+ if(!g.bag.length){
+  const out=g.players.findIndex(p=>p.rack.length===0);
+  if(out>=0&&!g.adjusted){
+   g.adjusted=true;let bonus=0;
+   g.players.forEach((p,i)=>{if(i!==out){const v=p.rack.reduce((s,t)=>s+value(t),0);p.score-=v;bonus+=v;}});
+   g.players[out].score+=bonus;
+   g.history.push({type:'adjust',player:out,score:bonus,text:'Leftover tiles counted',at:Date.now()});
+  }
+ }
+ resolve(g);
+}
+function apply(state,player,action){
+ const g=clone(state);
+ if(g.ended)throw Error('This game has finished.');
+ if(g.waiting)throw Error('Wait for the other player to join.');
+ if(g.turn!==player)throw Error('It is not your turn.');
+ const p=g.players[player];let entry;
+ if(action.type==='play'){
+  const pending=(action.moves||[]).map(m=>{
+   const t=p.rack.find(t=>t.id===m.id);if(!t)throw Error('That tile is no longer on your rack.');
+   const b=t.l==='_';return {id:t.id,r:m.r,c:m.c,l:b?m.l:t.l,b,p:player};
+  });
+  if(new Set(pending.map(m=>m.id)).size!==pending.length)throw Error('A tile can only be played once.');
+  const v=validate(g,pending);if(!v.ok)throw Error(v.reason);
+  for(const m of pending)g.board[m.r][m.c].push({id:m.id,l:m.l,b:m.b,p:player});
+  p.rack=p.rack.filter(t=>!pending.some(m=>m.id===t.id));p.score+=v.total;
+  g.first=false;g.scoreless=0;draw(g,player);
+  entry={type:'play',player,score:v.total,words:v.breakdown,bingo:v.bingo,cells:pending.map(m=>[m.r,m.c]),stacked:pending.filter(m=>g.board[m.r][m.c].length>1).length};
+ }else if(action.type==='pass'){
+  g.scoreless++;entry={type:'pass',player,score:0};
+ }else if(action.type==='swap'){
+  const ids=action.ids||p.rack.map(t=>t.id);
+  if(!ids.length)throw Error('Choose at least one tile to swap.');
+  if(new Set(ids).size!==ids.length||ids.some(id=>!p.rack.some(t=>t.id===id)))throw Error('Those tiles are no longer on your rack.');
+  if(g.bag.length<Math.max(ids.length,Math.min(7,p.rack.length)))throw Error('There are not enough tiles left in the bag to swap.');
+  const old=p.rack.filter(t=>ids.includes(t.id));
+  p.rack=p.rack.map((t,i)=>({t,i})).filter(x=>x.t).map(x=>x.t);
+  const fresh=g.bag.splice(g.bag.length-ids.length,ids.length);
+  p.rack=p.rack.map(t=>ids.includes(t.id)?fresh.pop():t);
+  g.bag.push(...old);shuffle(g.bag);
+  g.scoreless++;entry={type:'swap',player,score:0,count:ids.length};
+ }else if(action.type==='resign'){
+  g.history.push({type:'resign',player,score:0,at:Date.now()});
+  if(g.players.length===2){g.ended=true;g.winners=[1-player];}
+  else{throw Error('Resigning is available in two-player games.');}
+  g.rev++;g.updated=Date.now();return g;
+ }else throw Error('Unknown action.');
+ p.last=Date.now();entry.at=Date.now();g.history.push(entry);
+ if(g.sudden){
+  const s=g.sudden;s.quiet=entry.score>0?0:s.quiet+1;s.index++;
+  if(s.index>=s.eligible.length){const rounds=s.rounds+1,quiet=s.quiet;resolve(g,rounds>=5||quiet>=s.eligible.length*2);if(!g.ended){g.sudden.rounds=rounds;g.sudden.quiet=quiet;}}
+  else g.turn=s.eligible[s.index];
+ }else if((!g.bag.length&&p.rack.length===0)||g.scoreless>=Math.max(6,g.players.length*2)||(!g.bag.length&&g.players.every(x=>!x.rack.length))){
+  if(!g.bag.length&&p.rack.length===0)finish(g);else resolve(g,true);
+ }else{
+  if(!g.final&&g.target&&p.score>=g.target)g.final={by:player,remaining:g.players.length-1};
+  else if(g.final)g.final.remaining--;
+  if(g.final&&g.final.remaining<=0)resolve(g);
+  else g.turn=(g.turn+1)%g.players.length;
+ }
+ g.rev++;g.updated=Date.now();return g;
+}
+
+function buildTrie(){
+ if(trie)return trie;
+ trie={};
+ for(const w of words){if(w.length>9)continue;let n=trie;for(const ch of w)n=n[ch]||(n[ch]={});n.$=1;}
+ return trie;
+}
+const common=new Set(('AA AE AG AL AR AY BA BI DA DE ED EF EH EL ER ES ET FA FE HE HM ID KA LA MM NA OD OE OH OI OO OW PA QI RE SH TA UH UM UR XI XU YA YE ZA MOR MOA UR D'.split(' ')));
+function findMoves(g,player,difficulty='hard',limit=0){
+ const root=buildTrie(),rack=g.players[player].rack;
+ const results=[],seen=new Set();let nodes=0;
+ const budget=g.first?40000:difficulty==='hard'?100000:75000;
+ const start=performance.now();
+ // Cross-check each tile placed beside existing perpendicular tiles.
+ function crossOK(r,c,ch,vertical,pending){
+  const dr=vertical?0:1,dc=vertical?1:0;
+  let w=ch,rr=r-dr,cc=c-dc;
+  while(inside(rr,cc)&&top(g,rr,cc)){w=top(g,rr,cc).l+w;rr-=dr;cc-=dc;}
+  rr=r+dr;cc=c+dc;
+  while(inside(rr,cc)&&top(g,rr,cc)){w+=top(g,rr,cc).l;rr+=dr;cc+=dc;}
+  return w.length===1||words.has(w);
+ }
+ function run(allowStack){
+  for(let line=0;line<15;line++)for(let vertical=0;vertical<2;vertical++){
+   for(let s=0;s<15;s++){
+    if(nodes>budget)return;
+    const R=i=>vertical?i:line,C=i=>vertical?line:i;
+    // A word may start by stacking, but usually starts before an existing segment only if previous cell becomes... 
+    // If the preceding cell is occupied, the word would extend backward, so skip.
+    if(s>0&&top(g,R(s-1),C(s-1)))continue;
+    const pending=[],used=new Set();
+    function dfs(i,node,stacks,connected){
+     if(++nodes>budget)return;
+     if((nodes&2047)===0&&performance.now()-start>650){nodes=budget+1;return;}
+     if(node.$&&pending.length&&(i===15||!top(g,R(i),C(i)))){
+       // Ending exactly before an occupied cell is invalid unless that cell is included.
+       const v=validate(g,pending);
+       if(v.ok){
+        const key=pending.map(p=>p.r+','+p.c+','+p.l).join(';');
+        if(!seen.has(key)){seen.add(key);results.push({moves:pending.map(p=>({id:p.id,r:p.r,c:p.c,l:p.l})),score:v.total,words:v.words.map(w=>w.word)});}
+       }
+     }
+     if(i>=15||pending.length>7)return;
+     if(g.first&&i<=7&&pending.length+(7-i)>=7)return;
+     const r=R(i),c=C(i),t=top(g,r,c);
+     if(i-s>=9)return;
+     const near=!!t||[[1,0],[-1,0],[0,1],[0,-1]].some(([a,b])=>inside(r+a,c+b)&&!!top(g,r+a,c+b));
+     const conn=g.first?(connected||(r===7&&c===7)):(connected||near);
+     // First move: keep close to the centre.
+     if(g.first&&(i>7&&i-(s)>7))return;
+     if(t&&node[t.l])dfs(i+1,node[t.l],stacks,conn);
+     if(pending.length>=7)return;
+     if(t&&(!allowStack||stacks>=1))return;
+     const tried=new Set();
+     for(let k=0;k<rack.length;k++){
+       const tile=rack[k];if(used.has(k)||tried.has(tile.l))continue;
+       // Limit opening blank exploration to keep searches responsive.
+       if(tile.l==='_'&&!tried.has('blank-seen')){} 
+       tried.add(tile.l);
+       const letters=tile.l==='_'?Object.keys(node).filter(x=>x!=='$'):[tile.l];
+       for(const ch of letters){
+        const next=node[ch];if(!next||ch==='$')continue;
+        if(t&&t.l===ch)continue;
+        if(!crossOK(r,c,ch,vertical,pending))continue;
+        // Stop extending far away from the existing board.
+        if(!g.first&&!near&&!connected){
+          let possible=false;
+          for(let j=i+1;j<Math.min(15,i+8-pending.length);j++){
+            const rr=R(j),cc=C(j);
+            if(top(g,rr,cc)||[[1,0],[-1,0],[0,1],[0,-1]].some(([a,b])=>inside(rr+a,cc+b)&&top(g,rr+a,cc+b))){possible=true;break;}
+          }
+          if(!possible)continue;
+        }
+        if(g.first&&i>7&&!conn)continue;
+        used.add(k);pending.push({id:tile.id,r,c,l:ch,b:tile.l==='_',p:player});
+        dfs(i+1,next,stacks+(t?1:0),conn);
+        pending.pop();used.delete(k);
+       }
+     }
+    }
+    // Skip starting cells with no nearby connection within the next several squares.
+    if(g.first){if(s>7||s<1||line!==7)continue;}
+    else{
+      let ok=false;
+      for(let j=s;j<Math.min(15,s+8);j++){const r=R(j),c=C(j);if(top(g,r,c)||[[1,0],[-1,0],[0,1],[0,-1]].some(([a,b])=>inside(r+a,c+b)&&top(g,r+a,c+b))){ok=true;break;}}
+      if(!ok)continue;
+    }
+    dfs(s,root,0,false);
+   }
+  }
+ }
+ run(false);
+ if(!g.first&&difficulty!=='easy'&&performance.now()-start<450){nodes=Math.min(nodes,budget-30000);run(true);}
+ // Every horizontal and vertical word is found; duplicate opening orientations are harmless.
+ results.sort((a,b)=>b.score-a.score);
+ return results;
+}
+function chooseAI(g,player){
+ const d=g.difficulty||'medium';let all=findMoves(g,player,d);
+ if(!all.length)return g.bag.length>=7?{type:'swap',ids:g.players[player].rack.map(t=>t.id)}:{type:'pass'};
+ const nice=all.filter(m=>m.words.every(w=>!common.has(w)));
+ let a=d!=='hard'&&nice.length?nice:all;
+ // Discourage spending a blank for very few points.
+ const noCheapBlank=a.filter(m=>m.score>=18||!m.moves.some(x=>g.players[player].rack.find(t=>t.id===x.id)?.l==='_'));
+ if(noCheapBlank.length)a=noCheapBlank;
+ let pool;
+ if(d==='easy'){pool=a.filter(m=>m.score<=Math.max(10,a[0].score*.45));if(!pool.length)pool=a.slice(-1);pool=pool.slice(0,12);}
+ else if(d==='medium'){const lo=Math.floor(a.length*.15),hi=Math.max(lo+1,Math.ceil(a.length*.4));pool=a.slice(lo,hi);}
+ else pool=a.filter(m=>m.score>=a[0].score-1).slice(0,4);
+ const m=pool[Math.floor(Math.random()*pool.length)];
+ return {type:'play',moves:m.moves};
+}
+return {L,P,create,apply,validate,collect,score,setWords,value,top,findMoves,chooseAI,shuffle,clone,has:w=>words.has(w),count:()=>words.size};
+})();

@@ -1,263 +1,138 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#1a0f08" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="mobile-web-app-capable" content="yes" />
-  <title>Word Stacker</title>
-  <link rel="stylesheet" href="styles/reset.css" />
-  <link rel="stylesheet" href="styles/screens.css" />
-  <link rel="stylesheet" href="styles/hud.css" />
-  <link rel="stylesheet" href="styles/drawer.css" />
-  <link rel="stylesheet" href="styles/rack.css" />
-  <link rel="stylesheet" href="styles/options.css" />
-  <link rel="stylesheet" href="styles/setup.css" />
-  <link rel="stylesheet" href="styles/responsive.css" />
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Word Stacker</title>
+<meta name="description" content="Stack letter tiles, change words and outscore your opponent. Play Word Stacker against the computer or a friend on another phone.">
+<meta name="theme-color" content="#174f70">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Word Stacker">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Word Stacker">
+<meta property="og:description" content="Stack letter tiles. Change words. Win the table.">
+<meta property="og:url" content="https://thefridgeunpluggedwpg.github.io/word-stacker/">
+<meta property="og:image" content="https://thefridgeunpluggedwpg.github.io/word-stacker/assets/share-v2.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Word Stacker title above a ceramic letter-tile board in a cozy game room">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Word Stacker">
+<meta name="twitter:description" content="Stack letter tiles. Change words. Win the table.">
+<meta name="twitter:image" content="https://thefridgeunpluggedwpg.github.io/word-stacker/assets/share-v2.png">
+<link rel="stylesheet" href="./style.css">
 </head>
 <body>
-  <canvas id="game-canvas"></canvas>
-
-  <div id="screen-title" class="screen active">
-    <div class="title-wrap">
-      <h1 class="logo">WORD<br/><span class="stacked">STACKER</span></h1>
-      <p class="tagline">Stack tiles. Transform words. Win.</p>
-      <div class="title-buttons">
-        <button class="btn btn-primary" data-action="open-setup">New Game</button>
-        <button class="btn btn-secondary" data-action="open-rules">How to Play</button>
-        <button class="btn btn-secondary" data-action="open-options">Options</button>
-      </div>
-    </div>
+<main id="home" class="home">
+ <header class="home-head"><span class="maker">HammerPixel</span><div class="toolset"></div></header>
+ <section class="home-main">
+  <div class="home-copy">
+   <h1 class="logo"><span>Word</span><span>Stacker</span></h1>
+   <p class="lede">Make a word. Stack a new letter.<br>Turn the whole board around.</p>
+   <div class="home-actions">
+    <button class="primary" data-do="continue" id="continue" hidden>Continue game</button>
+    <button class="primary" data-do="online">Play on two phones</button>
+    <button class="secondary" data-do="new-ai">Play the computer</button>
+    <button class="secondary" data-do="new-local">Pass and play</button>
+   </div>
+   <div class="home-links"><button class="link" data-do="rules">How to play</button><button class="link" data-do="controls">Controls</button><button class="link" data-do="options">Options</button><button class="link" data-do="install" id="install-home">Install app</button></div>
   </div>
-
-  <div id="screen-setup" class="screen overlay">
-    <div class="panel setup-panel">
-      <h2>New Game</h2>
-
-      <section class="setup-section">
-        <p class="setup-label">Humans</p>
-        <div class="setup-row" id="setup-human-count">
-          <button class="chip" data-humans="1">1</button>
-          <button class="chip selected" data-humans="2">2</button>
-          <button class="chip" data-humans="3">3</button>
-          <button class="chip" data-humans="4">4</button>
-        </div>
-      </section>
-
-      <section class="setup-section">
-        <p class="setup-label">AI Opponents</p>
-        <div class="setup-row" id="setup-ai-count">
-          <button class="chip selected" data-ai="0">0</button>
-          <button class="chip" data-ai="1">1</button>
-          <button class="chip" data-ai="2">2</button>
-          <button class="chip" data-ai="3">3</button>
-        </div>
-      </section>
-
-      <section class="setup-section" id="setup-difficulty-wrap">
-        <p class="setup-label">AI Difficulty</p>
-        <div class="setup-row setup-3col" id="setup-difficulty">
-          <button class="chip selected" data-difficulty="easy">Easy</button>
-          <button class="chip" data-difficulty="medium">Medium</button>
-          <button class="chip" data-difficulty="hard">Hard</button>
-        </div>
-      </section>
-
-      <section class="setup-section">
-        <p class="setup-label">Game Mode</p>
-        <div class="setup-row setup-3col" id="setup-mode">
-          <button class="chip selected" data-mode="standard">Standard</button>
-          <button class="chip" data-mode="quick">Quick</button>
-          <button class="chip" data-mode="blitz">Blitz</button>
-        </div>
-      </section>
-
-      <p class="setup-hint" id="setup-hint"></p>
-
-      <button class="btn btn-primary" data-action="start-game">Start Game</button>
-      <button class="btn btn-secondary" data-action="close-setup">Back</button>
-    </div>
+  <div class="home-art" aria-hidden="true">
+   <div class="art-board">
+    <div class="art-grid"></div>
+    <i class="art-tile" style="left:12.5%;top:25.0%">C<small>3</small></i>
+    <i class="art-tile stacked" style="left:25.0%;top:25.0%">O<small>1</small></i>
+    <i class="art-tile" style="left:37.5%;top:25.0%">T<small>1</small></i>
+    <i class="art-tile" style="left:50.0%;top:25.0%">S<small>1</small></i>
+    <i class="art-tile" style="left:50.0%;top:37.5%">T<small>1</small></i>
+    <i class="art-tile" style="left:50.0%;top:50.0%">O<small>1</small></i>
+    <i class="art-tile" style="left:50.0%;top:62.5%">N<small>1</small></i>
+    <i class="art-tile" style="left:50.0%;top:75.0%">E<small>1</small></i>
+    <i class="art-tile" style="left:12.5%;top:75.0%">H<small>4</small></i>
+    <i class="art-tile" style="left:25.0%;top:75.0%">O<small>1</small></i>
+    <i class="art-tile" style="left:37.5%;top:75.0%">M<small>3</small></i>
+    <i class="art-tile" style="left:12.5%;top:37.5%">U<small>1</small></i>
+    <i class="art-tile" style="left:12.5%;top:50.0%">P<small>3</small></i>
+   </div>
+   <div class="art-caption"><b>CAT</b> becomes <b>COT</b>. One tile changes everything.</div>
   </div>
+ </section>
+ <section id="saved-games" class="saved-games" hidden></section>
+ <footer class="home-foot"><span class="version"></span><span>2–4 players locally · 2 players online</span></footer>
+</main>
 
-  <div id="screen-handoff" class="screen overlay">
-    <div class="panel">
-      <h2 id="handoff-name">P2's turn</h2>
-      <p class="tagline">Pass the device</p>
-      <button class="btn btn-primary" data-action="handoff-ready">I'm Ready</button>
-    </div>
+<main id="game" class="game" hidden>
+ <header class="game-head">
+  <button class="icon" data-do="menu" aria-label="Game menu" title="Game menu"><svg><use href="#i-menu"/></svg></button>
+  <div class="mini-logo">Word Stacker</div>
+  <div id="players" class="players"></div>
+  <div class="toolset"></div>
+ </header>
+ <section id="stage" class="stage">
+  <div class="view-tools">
+   <button class="view-btn" data-do="fit" title="Fit whole board (0)"><svg><use href="#i-fit"/></svg><span>Fit board</span></button>
+   <button class="view-btn" data-do="flat" id="flat-btn" aria-pressed="false" title="Toggle flat view (V)"><svg><use href="#i-flat"/></svg><span>Flat view</span></button>
+   <button class="view-btn icon-only" data-do="rotate-left" aria-label="Rotate left" title="Rotate left (Q)"><svg><use href="#i-left"/></svg></button>
+   <button class="view-btn icon-only" data-do="rotate-right" aria-label="Rotate right" title="Rotate right (E)"><svg><use href="#i-right"/></svg></button>
+   <button class="view-btn icon-only zoom-btn" data-do="zoom-in" aria-label="Zoom in" title="Zoom in (+)"><svg><use href="#i-plus"/></svg></button>
+   <button class="view-btn icon-only zoom-btn" data-do="zoom-out" aria-label="Zoom out" title="Zoom out (−)"><svg><use href="#i-minus"/></svg></button>
   </div>
-
-  <div id="screen-pause" class="screen overlay">
-    <div class="panel">
-      <h2>Paused</h2>
-      <button class="btn btn-primary" data-action="resume">Resume</button>
-      <button class="btn btn-secondary" data-action="open-options">Options</button>
-      <button class="btn btn-danger" data-action="quit-to-title">Quit to Title</button>
-    </div>
+  <div id="return-note" class="return-note" hidden></div>
+ </section>
+ <aside class="side">
+  <div id="turn" class="turn" aria-live="polite"></div>
+  <div class="side-stats"><span id="bag"></span><button class="link" data-do="room" id="room-btn" hidden></button></div>
+  <div class="side-history"><div class="section-head"><h2>Score history</h2><span id="turn-count"></span></div><div id="history"></div></div>
+  <div class="side-extra"><button class="secondary small" data-do="hint">Word ideas</button><button class="secondary small" data-do="rules">Rules</button><button class="secondary small controls-hover" data-do="controls">Controls</button></div>
+ </aside>
+ <section class="tray">
+  <div class="preview-row">
+   <div id="preview" class="preview" aria-live="polite">Tap a tile, then a square.</div>
+   <button class="tray-tool" data-do="history"><svg><use href="#i-history"/></svg><span>History</span></button>
+   <button class="tray-tool" data-do="hint"><svg><use href="#i-hint"/></svg><span>Hint</span></button>
   </div>
-
-  <div id="screen-options" class="screen overlay">
-    <div class="panel">
-      <h2>Options</h2>
-      <div class="option-row">
-        <label>Music</label>
-        <input type="range" min="0" max="100" value="60" data-option="music-volume" />
-        <span class="option-value" data-value-for="music-volume">60</span>
-      </div>
-      <div class="option-row">
-        <label>SFX</label>
-        <input type="range" min="0" max="100" value="80" data-option="sfx-volume" />
-        <span class="option-value" data-value-for="sfx-volume">80</span>
-      </div>
-      <div class="option-row toggle-row">
-        <label>Vibration</label>
-        <button class="toggle" data-option="vibrate">ON</button>
-      </div>
-      <button class="btn btn-primary" data-action="close-options">Back</button>
-    </div>
+  <div class="rack-row"><div id="rack" class="rack" aria-label="Your tile rack"></div><button class="shuffle" data-do="shuffle" aria-label="Shuffle rack" title="Shuffle rack (S)"><svg><use href="#i-shuffle"/></svg><span>Shuffle</span></button></div>
+  <div class="actions">
+   <button class="secondary small" data-do="recall" id="recall">Recall</button>
+   <button class="secondary small" data-do="swap" id="swap">Swap</button>
+   <button class="secondary small" data-do="pass" id="pass">Pass</button>
+   <button class="play" data-do="submit" id="submit">Play word</button>
   </div>
+ </section>
+ <div id="handoff" class="handoff" hidden><div class="handoff-card"><h2 id="handoff-title"></h2><p>Pass the device without showing the tiles.</p><button class="primary" data-do="ready">Show my tiles</button></div></div>
+</main>
+<div id="drag-layer" aria-hidden="true"></div>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<div id="update" hidden>A new version is ready. <button data-do="update">Update now</button></div>
+<dialog id="modal"><div class="modal-head"><h2 id="modal-title"></h2><button class="icon" data-do="close" aria-label="Close"><svg><use href="#i-close"/></svg></button></div><div id="modal-body"></div></dialog>
+<div id="control-pop" class="control-pop" hidden></div>
 
-  <div id="screen-hint" class="screen overlay">
-    <div class="panel hint-panel">
-      <h2>Word Ideas</h2>
-      <p class="tagline" id="hint-subtitle">Possible words with your tiles</p>
-      <div id="hint-list"></div>
-      <button class="btn btn-primary" data-action="close-hint">Got it</button>
-    </div>
-  </div>
-
-  <div id="screen-rules" class="screen overlay">
-    <div class="panel rules-panel">
-      <h2>How to Play</h2>
-      <div class="rules-body">
-        <p><b>The basics.</b> Spell words on a 15×15 board to score points. First move must cross the center star. All words must be in the dictionary.</p>
-
-        <p><b>Your first move.</b> Tap rack tiles to stage them as a word at the bottom. Drag staged tiles left/right to reorder. Pick direction (→ or ↓) with the arrow button. Tap the board where you want the word — it lays down centered on your tap.</p>
-
-        <p><b>Every move after.</b> No more staging. Tap a rack tile to select it, then tap a board cell to place it there. Tap another rack tile, tap another cell. One tile at a time. Tap a placed tile's cell to recall it. Drag rack tiles left/right to rearrange your hand.</p>
-
-        <p><b>Stacking — the twist.</b> Place a tile on top of an existing tile to <i>change</i> the letter underneath. The new word must be valid and different from what was there before. Premium squares under a stacked tile <i>re-activate</i> — you score the bonus again. This is where the big points live.</p>
-
-        <p><b>Mix freely.</b> In one turn you can stack on some tiles AND fill empty cells, as long as everything's in one straight line and forms a valid word.</p>
-
-        <p><b>Premium squares.</b> Light blue = double letter. Dark blue = triple letter. Pink = double word. Red = triple word. Tiles you place glow with the bonus color so you can see them even when the board fills up.</p>
-
-        <p><b>Buttons.</b> Recall pulls all your pending tiles back. Swap returns your rack to the bag and draws new tiles (uses your turn). Pass skips your turn. Submit commits the play.</p>
-
-        <p><b>Camera.</b> Pinch to zoom. Drag with one or two fingers to pan around the board. The ⇅ button toggles overhead and tableside views.</p>
-
-        <p><b>Stuck?</b> Tap the <b>?</b> button for word ideas using your current tiles.</p>
-
-        <p><b>Game ends.</b> Standard mode ends when the bag empties and someone uses all their tiles. Quick mode ends when someone hits 200 (everyone gets one more turn). Blitz ends at 100. Ties trigger Sudden Death — tied players keep playing one turn at a time until someone breaks the tie.</p>
-      </div>
-      <button class="btn btn-primary" data-action="close-rules">Got it</button>
-    </div>
-  </div>
-
-  <div id="screen-confirm" class="screen overlay">
-    <div class="panel">
-      <h2 id="confirm-title">Confirm</h2>
-      <p class="tagline" id="confirm-body">Are you sure?</p>
-      <button class="btn btn-primary" data-action="confirm-yes">Yes</button>
-      <button class="btn btn-secondary" data-action="confirm-no">Cancel</button>
-    </div>
-  </div>
-
-  <div id="screen-blank-picker" class="screen overlay">
-    <div class="panel blank-picker-panel">
-      <h2>Pick a Letter</h2>
-      <p class="tagline">Blank tile — pick its letter</p>
-      <div id="blank-grid" class="blank-grid"></div>
-      <button class="btn btn-secondary" data-action="close-blank-picker">Cancel</button>
-    </div>
-  </div>
-
-  <div id="screen-gameover" class="screen overlay">
-    <div class="panel">
-      <h2 id="gameover-title">Game Over</h2>
-      <div id="gameover-scores"></div>
-      <button class="btn btn-primary" data-action="play-again">Play Again</button>
-      <button class="btn btn-secondary" data-action="quit-to-title">Main Menu</button>
-    </div>
-  </div>
-
-  <div id="hud" class="hidden">
-    <div id="hud-top"></div>
-    <div id="turn-banner">Your turn</div>
-    <button id="btn-camera" class="hud-btn-left" aria-label="Toggle camera">⇅</button>
-    <button id="btn-hint" class="hud-btn-left hud-btn-lower" aria-label="Hint">?</button>
-    <button id="btn-pause" class="hud-btn-right" aria-label="Pause">❚❚</button>
-  </div>
-
-  <div id="rack-zone" class="hidden">
-    <button id="drawer-handle" aria-label="Toggle rack drawer">▼</button>
-    <div id="drawer-content">
-      <div id="drawer-top-row">
-        <button id="btn-direction" aria-label="Direction">→</button>
-        <div id="staging"></div>
-      </div>
-      <div id="stack-indicator" class="hidden">STACK MODE</div>
-      <div id="rack"></div>
-      <div id="action-bar">
-        <button class="act-btn" data-action="recall">Recall</button>
-        <button class="act-btn" data-action="swap">Swap</button>
-        <button class="act-btn" data-action="pass">Pass</button>
-        <button class="act-btn act-btn-primary" data-action="submit">Submit</button>
-      </div>
-    </div>
-  </div>
-
-  <div id="bag-count" class="hidden">
-    <div class="bag-label">BAG</div>
-    <div class="bag-value">100</div>
-  </div>
-
-  <div id="toast" class="hidden"></div>
-
-  <script src="vendor/three.min.js"></script>
-
-  <script src="js/data/letter-data.js"></script>
-  <script src="js/data/board-data.js"></script>
-  <script src="js/data/ai-casual-blocklist.js"></script>
-  <script src="js/core/storage.js"></script>
-  <script src="js/core/state.js"></script>
-  <script src="js/core/dictionary.js"></script>
-  <script src="js/core/tile-bag.js"></script>
-  <script src="js/core/rules-words.js"></script>
-  <script src="js/core/rules.js"></script>
-  <script src="js/core/scoring.js"></script>
-  <script src="js/core/ai-player.js"></script>
-
-  <script src="js/core/audio.js"></script>
-  <script src="js/core/haptics.js"></script>
-
-  <script src="js/assets/materials.js"></script>
-  <script src="js/assets/tile-factory.js"></script>
-  <script src="js/assets/board-factory.js"></script>
-  <script src="js/world/scene.js"></script>
-  <script src="js/world/camera-rig.js"></script>
-  <script src="js/world/board-view.js"></script>
-  <script src="js/world/tile-animator.js"></script>
-
-  <script src="js/ui/input-placement.js"></script>
-  <script src="js/ui/input.js"></script>
-  <script src="js/ui/input-staging.js"></script>
-  <script src="js/ui/input-gestures.js"></script>
-  <script src="js/ui/rack-view.js"></script>
-  <script src="js/ui/hud-view.js"></script>
-  <script src="js/ui/screens.js"></script>
-  <script src="js/ui/setup-flow.js"></script>
-  <script src="js/ui/options-ui.js"></script>
-  <script src="js/ui/toast.js"></script>
-  <script src="js/ui/hint-view.js"></script>
-  <script src="js/ui/debug-overlay.js"></script>
-
-  <script src="js/core/game-loop.js"></script>
-  <script src="js/core/turn-controller.js"></script>
-  <script src="js/core/sudden-death.js"></script>
-  <script src="js/core/turn-ai-end.js"></script>
-  <script src="js/core/boot.js"></script>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+<symbol id="i-full" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></symbol>
+<symbol id="i-unfull" viewBox="0 0 24 24"><path d="M3 8h5V3m13 5h-5V3M8 21v-5H3m13 5v-5h5"/></symbol>
+<symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/><path d="M9 9h6v6H9z"/></symbol>
+<symbol id="i-flat" viewBox="0 0 24 24"><path d="m3 12 9-5 9 5-9 5-9-5Z"/><path d="m3 17 9 4 9-4"/></symbol>
+<symbol id="i-left" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/></symbol>
+<symbol id="i-right" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-2 8m2-14v6h-6"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+<symbol id="i-history" viewBox="0 0 24 24"><path d="M6 3h12v18H6zM9 8h6M9 12h6M9 16h4"/></symbol>
+<symbol id="i-hint" viewBox="0 0 24 24"><path d="M9 18h6m-5 3h4M8 14a6 6 0 1 1 8 0c-1 1-1 2-1 2H9s0-1-1-2Z"/></symbol>
+<symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M3 6h3c5 0 7 12 12 12h3m-4-4 4 4-4 3M3 18h3c2 0 3-2 4-4m4-4c1-2 2-4 4-4h3m-4-3 4 3-4 3"/></symbol>
+<symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></symbol>
+<symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM17 9l5 6m0-6-5 6"/></symbol>
+</svg>
+<script src="./vendor/three.min.js"></script>
+<script src="./js/engine.js"></script>
+<script src="./js/net.js"></script>
+<script src="./js/view.js"></script>
+<script src="./js/app.js"></script>
 </body>
 </html>
-<script defer src="https://static.itch.io/htmlgame.js" type="text/javascript"></script>

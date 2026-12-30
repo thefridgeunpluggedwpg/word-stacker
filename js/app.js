@@ -1,0 +1,764 @@
+'use strict';
+(()=>{
+const VERSION='2.0.0',CHANNEL='live';
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store={
+ get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch{return d;}},
+ set(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch{toast('This device could not save the game. Free some browser storage.');}}
+};
+let opts=Object.assign({music:45,sfx:75,muted:false,vibrate:true,flat:false},store.get('ws2-options',{}));
+let local=store.get('ws2-local',null),rooms=store.get('ws2-rooms',[]);
+let G=null,session=null,pending=[],selected=null,busy=false,handoff=false,dictReady=false,screen='home';
+let cursor={r:7,c:7},drag=null,syncing=false,syncError=false,modalKind='',installEvent=null,swReg=null;
+let rackEls=new Map(),toastTimer,aiTimer,generation=0,viewReady=false;
+const randomId=()=>Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('');
+const versionText=()=>'v'+VERSION+' · '+CHANNEL;
+
+const Sound=(()=>{
+ let ctx=null,music=null,index=Math.floor(Math.random()*6);
+ const tracks=['wood-paneled-lounge','bossa-stacker','velvet-concierge','sunday-crossword','reverie-at-the-round-table','tile-by-tile'];
+ const counts={pick:3,place:2,stack:2,paper:3,invalid:1,bell:3},buffers={};
+ function unlock(){
+  if(!ctx){try{
+   ctx=new (window.AudioContext||window.webkitAudioContext)();
+   for(const [k,n] of Object.entries(counts)){buffers[k]=[];for(let i=1;i<=n;i++)fetch('./assets/sfx/'+k+'-'+i+'.mp3').then(r=>r.arrayBuffer()).then(a=>ctx.decodeAudioData(a)).then(b=>buffers[k].push(b)).catch(()=>{});}
+  }catch{return;}}
+  if(ctx.state==='suspended')ctx.resume();
+ }
+ function apply(){
+  if(music){
+   music.volume=opts.muted?0:opts.music/100*.55;
+   if(opts.muted||!opts.music||screen!=='game'||document.hidden)music.pause();else music.play().catch(()=>{});
+  }
+  $$('[data-do="mute"]').forEach(b=>{b.innerHTML='<svg><use href="#i-'+(opts.muted?'mute':'sound')+'"/></svg>';b.setAttribute('aria-label',opts.muted?'Unmute sound':'Mute sound');b.title=opts.muted?'Unmute sound':'Mute sound';});
+ }
+ function start(){
+  if(!music){
+   music=new Audio();music.preload='none';music.src='./assets/audio/music/'+tracks[index]+'.m4a';
+   music.onended=()=>{index=(index+1)%tracks.length;music.src='./assets/audio/music/'+tracks[index]+'.m4a';apply();};
+  }
+  apply();
+ }
+ function play(k,delay=0){
+  if(opts.muted||!ctx||!buffers[k]?.length)return;
+  const src=ctx.createBufferSource(),gain=ctx.createGain();
+  src.buffer=buffers[k][Math.floor(Math.random()*buffers[k].length)];
+  src.playbackRate.value=.94+Math.random()*.12;gain.gain.value=opts.sfx/100*(k==='bell'?.32:.65);
+  src.connect(gain);gain.connect(ctx.destination);src.start(ctx.currentTime+delay);
+ }
+ return {unlock,start,apply,play};
+})();
+document.addEventListener('pointerdown',()=>Sound.unlock(),{capture:true});
+document.addEventListener('keydown',()=>Sound.unlock(),{capture:true});
+function toast(msg,ms=2600){const t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.hidden=true,ms);}
+function saveOpts(){store.set('ws2-options',opts);Sound.apply();}
+
+function save(){
+ if(!G||!session){store.set('ws2-active',null);return;}
+ const draft=pending.map(p=>({id:p.id,r:p.r,c:p.c,l:p.l}));
+ if(session.kind==='local'){local={game:G,draft,handoff};store.set('ws2-local',local);}
+ else{
+  let r=rooms.find(x=>x.code===session.code);
+  if(!r){r={code:session.code};rooms.unshift(r);}
+  Object.assign(r,{game:G,draft,index:session.index,token:session.token});
+  rooms=rooms.slice(0,12);store.set('ws2-rooms',rooms);
+ }
+ store.set('ws2-active',{kind:session.kind,code:session.code});
+}
+function canAct(){return !!G&&dictReady&&!busy&&!G.ended&&!G.waiting&&!handoff&&!G.players[G.turn].ai&&(session.kind!=='online'||G.turn===session.index);}
+function viewer(){return session.kind==='online'?session.index:G.turn;}
+function covered(){return handoff||(session.kind==='local'&&G.players[G.turn].ai);}
+function canReorder(){return !!G&&!busy&&!G.ended&&!covered();}
+function setScreen(s){
+ screen=s;$('#home').hidden=s!=='home';$('#game').hidden=s!=='game';
+ if(viewReady)View.setActive(s==='game');Sound.apply();
+}
+function watch(){
+ if(session?.kind!=='online')return;
+ const gen=generation;
+ Net.watch(session.code,(s,g)=>{if(gen!==generation)return;if(s)receive(s);if(g)applyGuest(g);});
+}
+function openGame(g,s,draft=[],returned=false){
+ cancelDrag();closeModal();clearTimeout(aiTimer);Net.closeLive();generation++;
+ G=g;session=s;busy=false;syncing=false;syncError=false;
+ handoff=s.kind==='local'&&g.type==='local'&&!g.ended&&(returned||!!local?.handoff && local.game.id===g.id);
+ pending=restore(draft);selected=null;rackEls.clear();
+ setScreen('game');View.setFlat(opts.flat);View.reset(false);watch();
+ $('#return-note').hidden=true;
+ if(returned){
+  const n=$('#return-note');
+  n.innerHTML=G.ended?'<b>This game has finished.</b>':G.waiting?'<b>Waiting for your friend</b>':canAct()?'<b>Your turn</b><span>Welcome back. Your game is saved.</span>':
+   handoff?'<b>'+esc(G.players[G.turn].name)+'’s turn</b>':'<b>Waiting for '+esc(G.players[G.turn].name)+'</b><span>Your game is saved online.</span>';
+  n.hidden=false;const gen=generation;setTimeout(()=>{if(gen===generation)n.hidden=true;},3000);
+ }
+ render();save();Sound.start();scheduleAI();
+ if(session.kind==='online')sync();
+}
+function restore(draft){
+ if(!G||!draft||G.ended||G.turn!==viewer())return [];
+ const p=G.players[viewer()];
+ return draft.filter(m=>p.rack.some(t=>t.id===m.id)).map(m=>{const t=p.rack.find(t=>t.id===m.id);return {id:m.id,r:m.r,c:m.c,l:t.l==='_'?m.l:t.l,b:t.l==='_',p:viewer()};});
+}
+function home(){
+ save();cancelDrag();generation++;clearTimeout(aiTimer);Net.closeLive();closeModal();
+ G=null;session=null;pending=[];selected=null;busy=false;syncing=false;
+ store.set('ws2-active',null);setScreen('home');renderHome();
+ if(location.search)history.replaceState(null,'',location.pathname);
+}
+function renderHome(){
+ const c=$('#continue');c.hidden=!local||local.game.ended;
+ c.textContent=local?.game.type==='ai'?'Continue against the computer':'Continue pass and play';
+ const box=$('#saved-games');box.hidden=!rooms.length;
+ let html='';
+ if(rooms.length)html='<h2>Your online games</h2><div class="room-list">'+rooms.map(r=>{
+  const g=r.game,o=g.players[1-r.index];
+  const status=g.ended?'Finished':g.waiting?'Waiting for a friend':g.turn===r.index?'Your turn':esc(o.name)+'’s turn';
+  return '<button class="room-entry '+(!g.ended&&!g.waiting&&g.turn===r.index?'is-mine':'')+'" data-room="'+esc(r.code)+'"><span><b>'+esc(r.code)+'</b><small>'+esc(o.name)+'</small></span><span>'+status+'<small>'+g.players[r.index].score+' – '+o.score+'</small></span></button>';
+ }).join('')+'</div>';
+ const stats=store.get('ws2-stats',{games:0,best:0});
+ if(stats.games){box.hidden=false;html+='<p class="stats">Games finished: '+stats.games+' · Best score: '+stats.best+'</p>';}
+ box.innerHTML=html;
+}
+async function refreshHome(){
+ await Promise.all(rooms.filter(r=>!r.game.ended).slice(0,3).map(async r=>{
+  try{
+   let g=await Net.load(r.code);if(g?.waiting)g=mergeGuest(g,await Net.guest(r.code));
+   if(g&&screen==='home')r.game=Net.newer(g,r.game);
+  }catch{}
+ }));
+ if(screen==='home'){store.set('ws2-rooms',rooms);renderHome();}
+}
+
+function tileHTML(t){
+ const blank=t.l==='_'||t.b;
+ return '<span class="face"><b>'+esc(t.l==='_'?'★':t.l)+'</b><small>'+(t.l==='_'?'':blank?0:E.L[t.l][1])+'</small></span>';
+}
+function render(cells=null){
+ if(!G)return;
+ $('#players').className='players count-'+G.players.length;
+ $('#players').innerHTML=G.players.map((p,i)=>'<div class="player p'+i+(G.turn===i&&!G.ended?' active':'')+'"><span class="player-name">'+esc(p.name)+(session.kind==='online'&&i===session.index?' <em>(you)</em>':'')+'</span><b>'+p.score+'</b></div>').join('');
+ const cur=G.players[G.turn];let title,sub;
+ if(G.ended){title='Game finished';sub=resultText();}
+ else if(G.waiting){title='Waiting for a friend';sub='Share your room code to begin.';}
+ else if(busy){title='Saving your turn…';sub='Saving to your shared game.';}
+ else if(cur.ai){title='Computer is thinking…';sub='Look around the board while you wait.';}
+ else if(session.kind==='online'&&G.turn!==session.index){title=esc(cur.name)+'’s turn';sub='Close the app anytime. Your game stays saved.';}
+ else{title=G.type==='local'?esc(cur.name)+'’s turn':'Your turn';sub=G.first?'Start by crossing the centre star.':'Add letters or stack a tile to change a word.';}
+ if(G.final&&!G.ended)sub='Final round: each other player gets one last turn.';
+ if(G.sudden&&!G.ended)sub='Tie-breaker: the tied players take another turn.';
+ $('#turn').className='turn'+(canAct()?' mine':'');
+ $('#turn').innerHTML='<span class="turn-dot"></span><div><b>'+title+'</b><small>'+sub+'</small>'+(session.kind==='online'?'<small class="sync '+(syncError?'offline':'')+'">'+(syncError?'Offline — reconnecting…':'Online game')+'</small>':'')+'</div>';
+ $('#bag').textContent=G.bag.length+' in bag · '+(G.target?'Target '+G.target:'Classic');
+ $('#room-btn').hidden=session.kind!=='online';
+ if(session.kind==='online')$('#room-btn').textContent='Room '+session.code;
+ $('#history').innerHTML=historyHTML();
+ const n=G.history.filter(h=>h.type!=='adjust').length;$('#turn-count').textContent=n?n+(n===1?' turn':' turns'):'';
+ $('#handoff').hidden=!handoff;if(handoff)$('#handoff-title').textContent=G.players[G.turn].name+', it’s your turn';
+ renderRack();renderPreview();
+ if(viewReady){View.sync(G,pending,drag?.fromBoard?drag.id:null);if(cells)View.animate(cells);}
+ const acting=canAct();
+ $('#recall').disabled=!acting||!pending.length;$('#swap').disabled=!acting||G.bag.length<7;$('#pass').disabled=!acting;
+ $('.shuffle').disabled=!canReorder();$('#flat-btn').setAttribute('aria-pressed',String(opts.flat));
+}
+function renderRack(animate=true){
+ const rack=$('#rack'),p=G.players[viewer()],before=new Map();
+ for(const [id,el] of rackEls)before.set(id,el.offsetLeft);
+ if(covered()){rack.classList.add('covered');rack.innerHTML='<div class="rack-cover">'+(handoff?'Tiles hidden until you’re ready':'Computer’s turn')+'</div>';rackEls.clear();return;}
+ rack.classList.remove('covered');const next=new Map();
+ for(const t of p.rack){
+  let el=rackEls.get(t.id);
+  if(!el){el=document.createElement('button');el.type='button';el.dataset.id=t.id;}
+  const used=pending.some(m=>m.id===t.id);
+  el.className='rack-tile'+(used?' used':'')+(selected===t.id?' selected':'')+(t.l==='_'?' blank':'');
+  el.innerHTML=tileHTML(t);
+  el.setAttribute('aria-label',(t.l==='_'?'Blank tile':'Letter '+t.l+', '+E.value(t)+' points')+(used?', placed on board':''));
+  el.setAttribute('aria-pressed',String(selected===t.id));el.disabled=!canReorder()||used;
+  next.set(t.id,el);
+ }
+ rack.replaceChildren(...next.values());rackEls=next;
+ if(animate&&!matchMedia('(prefers-reduced-motion: reduce)').matches)for(const [id,el] of next){
+  if(before.has(id)){const dx=before.get(id)-el.offsetLeft;if(Math.abs(dx)>1)el.animate([{transform:'translateX('+dx+'px)'},{transform:'translateX(0)'}],{duration:180,easing:'cubic-bezier(.23,1,.32,1)'});}
+ }
+}
+function renderPreview(){
+ const el=$('#preview');let html='',cls='';
+ $('#submit').disabled=true;$('#submit').textContent='Play word';
+ if(pending.length){
+  const v=E.validate(G,pending);
+  if(v.ok){html=v.breakdown.map(w=>esc(w.word)+' <small>+'+w.score+'</small>').join(' · ')+(v.bingo?' · <b>All seven +50</b>':'');cls=' valid';$('#submit').disabled=!canAct();$('#submit').textContent='Play +'+v.total;}
+  else{html=esc(v.reason);cls=' invalid';}
+ }else if(selected!==null&&canAct())html='Choose a square, or stack onto a letter.';
+ else if(canAct())html=G.first?'Arrange your rack, then tap or drag tiles onto the board.':'Tap or drag a tile onto the board.';
+ else if(G.ended)html='<button class="link" data-do="result">View final scores</button>';
+ else html='Arrange your rack while you wait.';
+ el.className='preview'+cls;el.innerHTML=html;
+}
+function historyHTML(){
+ if(!G.history.length)return '<p class="empty-history">No turns yet. The first word starts at the centre star.</p>';
+ return '<ol class="history-list">'+G.history.map((h,i)=>({h,i})).reverse().map(({h,i})=>{
+  const body=h.type==='play'?h.words.map(w=>'<b>'+esc(w.word)+'</b>').join(', ')+(h.stacked?'<small>Stacked '+h.stacked+'</small>':'')+(h.bingo?'<small>All seven tiles</small>':''):
+   h.type==='pass'?'Passed':h.type==='swap'?'Swapped '+h.count+' tile'+(h.count===1?'':'s'):h.type==='resign'?'Resigned':esc(h.text);
+  return '<li class="p'+h.player+'"><span class="history-player">'+(i+1)+'. '+esc(G.players[h.player].name)+'</span><span class="history-word">'+body+'</span><strong>'+(h.type==='play'?'+':'')+h.score+'</strong></li>';
+ }).join('')+'</ol>';
+}
+
+function getTile(id){return G?.players[viewer()].rack.find(t=>t.id===id);}
+function place(id,cell,letter=null){
+ if(!canAct()){render();return;}
+ const t=getTile(id);if(!t)return;
+ if(pending.some(p=>p.r===cell.r&&p.c===cell.c&&p.id!==id)){toast('There is already a new tile on that square.');render();return;}
+ if(t.l==='_'&&!letter){
+  const old=pending.find(p=>p.id===id);
+  if(old)letter=old.l;else{chooseBlank(ch=>place(id,cell,ch));return;}
+ }
+ const l=t.l==='_'?letter:t.l,under=E.top(G,cell.r,cell.c);
+ if(under&&under.l===l){toast('Choose a different letter when stacking on '+l+'.');Sound.play('invalid');render();return;}
+ pending=pending.filter(p=>p.id!==id);pending.push({id,r:cell.r,c:cell.c,l,b:t.l==='_',p:viewer()});
+ selected=null;Sound.play(under?'stack':'place');if(opts.vibrate&&navigator.vibrate)navigator.vibrate(10);
+ save();render();
+}
+function chooseBlank(cb){
+ openModal('Choose a letter','<p>Your blank tile scores zero points.</p><div class="alphabet">'+[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(c=>'<button class="rack-like" data-letter="'+c+'">'+c+'</button>').join('')+'</div>','blank');
+ $$('[data-letter]').forEach(b=>b.onclick=()=>{closeModal();cb(b.dataset.letter);});
+}
+async function commit(action){if(canAct())await perform(action,G.turn);}
+async function perform(action,actor){
+ if(!G||busy)return;
+ const base=G,gen=generation;let next;
+ try{next=E.apply(base,actor,action);}catch(e){toast(e.message);Sound.play('invalid');return;}
+ if(session.kind==='online'){
+  busy=true;render();
+  try{
+   const code=session.code;let latest=await Net.load(code);
+   if(latest?.waiting)latest=mergeGuest(latest,await Net.guest(code));
+   if(gen!==generation)return;
+   if(!latest)throw Error('This room could not be found.');
+   if(latest.rev!==base.rev){busy=false;receive(latest,true);toast('The board changed. Here is the latest turn.');return;}
+   next=await Net.save(code,E.apply(latest,actor,action));
+   if(gen!==generation)return;
+   busy=false;syncError=false;
+  }catch(e){if(gen!==generation)return;busy=false;syncError=true;render();toast(e.message||'Could not save your turn.',4000);return;}
+ }
+ G=next;pending=[];selected=null;
+ const h=[...G.history].reverse().find(x=>x.type!=='adjust');
+ if(action.type==='play'){Sound.play(h.stacked?'stack':'place');Sound.play('bell',.18);}else Sound.play('paper');
+ if(G.type==='local'&&!G.ended)handoff=true;
+ if(G.ended)record();
+ render(action.type==='play'?action.moves.map(m=>[m.r,m.c]):[]);save();scheduleAI();
+ if(G.ended)showResult();
+ else if(action.type==='play')toast(h.words.map(w=>w.word).join(' · ')+'  +'+h.score+(session.kind==='online'?' · Turn saved':''),2200);
+ else toast(action.type==='swap'?'Tiles swapped.':'Turn passed.');
+}
+function record(){
+ const done=store.get('ws2-recorded',[]);if(done.includes(G.id))return;
+ const stats=store.get('ws2-stats',{games:0,best:0});stats.games++;
+ const humans=session.kind==='online'?[G.players[session.index]]:G.players.filter(p=>!p.ai);
+ stats.best=Math.max(stats.best,...humans.map(p=>p.score));
+ done.push(G.id);store.set('ws2-recorded',done.slice(-50));store.set('ws2-stats',stats);
+}
+let worker=null,workerSeq=0;const jobs=new Map();
+function runAI(g,p,hints=false){
+ return new Promise((resolve,reject)=>{
+  try{
+   if(!worker){
+    worker=new Worker('./js/ai-worker.js');
+    worker.onmessage=e=>{const j=jobs.get(e.data.id);if(j){jobs.delete(e.data.id);e.data.error?j.reject(Error(e.data.error)):j.resolve(e.data.result);}};
+    worker.onerror=e=>{for(const j of jobs.values())j.reject(e);jobs.clear();worker?.terminate();worker=null;};
+   }
+   const id=++workerSeq;jobs.set(id,{resolve,reject});worker.postMessage({id,g,p,hints});
+  }catch(e){reject(e);}
+ });
+}
+let aiRunning=false;
+function scheduleAI(){
+ clearTimeout(aiTimer);
+ if(!G||G.ended||!G.players[G.turn].ai||screen!=='game')return;
+ const gen=generation,rev=G.rev;
+ aiTimer=setTimeout(async()=>{
+  if(gen!==generation||!G||G.ended||G.rev!==rev)return;
+  if($('#modal').open){scheduleAI();return;}
+  if(aiRunning){scheduleAI();return;}
+  aiRunning=true;
+  try{
+   let a;try{a=await runAI(G,G.turn);}catch{a=E.chooseAI(G,G.turn);}
+   if(gen===generation&&G&&!G.ended&&G.rev===rev&&!busy){
+    aiRunning=false;
+    if($('#modal').open&&screen==='game'){scheduleAI();return;}
+    await perform(a,G.turn);
+   }
+  }finally{aiRunning=false;}
+ },450);
+}
+
+function mergeGuest(g,guest){
+ if(!g||!g.waiting||!guest)return g;
+ const n=E.clone(g);n.waiting=false;n.players[1].name=String(guest.name||'Friend').slice(0,20);n.players[1].token=guest.token;
+ n.rev=Math.max(n.rev,1);n.writeId='joined-'+guest.token;
+ return n;
+}
+function applyGuest(guest){
+ if(G?.waiting&&guest){cancelDrag();G=mergeGuest(G,guest);render();save();toast(G.players[1].name+' joined the game.');}
+}
+function receive(s,force=false){
+ if(!G||session?.kind!=='online'||!s||s.id!==G.id||busy)return;
+ if(!force&&Net.newer(G,s)===G)return;
+ const prev=G;cancelDrag();G=s;pending=[];selected=null;
+ const h=G.history.at(-1),old=prev.history.length;
+ if(G.history.length>old&&h&&h.player!==session.index){
+  Sound.play(h.type==='play'?'place':'paper');
+  if(!G.ended){
+   const msg=G.players[h.player].name+(h.type==='play'?' played '+h.words.map(w=>w.word).join(', ')+' for '+h.score:h.type==='swap'?' swapped tiles':' passed');
+   toast(msg+'. Your turn.',3500);
+  }
+ }
+ if(G.ended)record();
+ render(h?.type==='play'?h.cells:[]);save();
+ if(G.ended&&!prev.ended)showResult();
+}
+async function sync(){
+ if(!G||session?.kind!=='online'||syncing||busy||document.hidden)return;
+ const gen=generation,code=session.code;syncing=true;
+ try{
+  let s=await Net.load(code);
+  if(gen!==generation)return;
+  const guest=(s?.waiting||G.waiting)?await Net.guest(code):null;
+  if(gen!==generation)return;
+  if(s?.waiting)s=mergeGuest(s,guest);
+  const was=syncError;syncError=false;
+  if(s)receive(s);
+  if(guest&&G.waiting)applyGuest(guest);
+  if(was)render();
+ }catch{if(gen===generation&&!syncError){syncError=true;render();}}
+ finally{if(gen===generation)syncing=false;}
+}
+setInterval(sync,4000);
+const normalizeCode=s=>String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,6);
+function modeField(mode){
+ return '<label class="field"><span>Game length</span><select id="setup-mode">'+
+ [['blitz','Blitz — 100 points'],['quick','Quick — 200 points'],['standard','Classic — entire tile bag']].map(([v,l])=>'<option value="'+v+'"'+(v===mode?' selected':'')+'>'+l+'</option>').join('')+'</select></label>';
+}
+function onlineModal(invite=''){
+ openModal('Play on two phones',
+ '<label class="field"><span>Your name</span><input id="online-name" maxlength="20" autocomplete="given-name" placeholder="Enter your name" value="'+esc(store.get('ws2-name',''))+'"></label>'+
+ '<div class="online-grid"><section class="online-part"><h3>Start a game</h3>'+modeField('blitz')+'<button class="primary wide" id="create-room">Create room</button></section>'+
+ '<section class="online-part"><h3>Join a friend</h3><label class="field"><span>Room code</span><input id="join-code" class="code-input" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC234" value="'+esc(invite)+'"></label><button class="secondary wide" id="join-room">Join room</button></section></div>'+
+ '<p id="online-status" class="form-status" role="status"></p><p class="fine">Both players use the same room code. You can close the app and take your next turn hours later.</p>','online');
+ $('#create-room').onclick=createRoom;$('#join-room').onclick=joinRoom;
+}
+function playerName(){const n=$('#online-name').value.trim()||'Player';store.set('ws2-name',n);return n;}
+function lockOnline(on,msg=''){$$('#modal input,#modal select,#create-room,#join-room').forEach(e=>e.disabled=on);const s=$('#online-status');if(s)s.textContent=msg;}
+let onlineWorking=false;
+async function createRoom(){
+ if(onlineWorking)return;
+ if(!dictReady)return toast('The dictionary is still loading.');
+ const name=playerName(),mode=$('#setup-mode').value,token=randomId();
+ onlineWorking=true;lockOnline(true,'Creating your room…');
+ try{
+  const abc='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let code='';
+  for(let i=0;i<5;i++){code=Array.from(crypto.getRandomValues(new Uint8Array(6)),b=>abc[b%32]).join('');if(!await Net.exists(code))break;if(i===4)throw Error('Could not create a room. Try again.');}
+  const g=await Net.save(code,E.create({type:'online',mode,waiting:true,players:[{name,token},{name:'Friend'}]}));
+  openGame(g,{kind:'online',code,index:0,token});showRoom();
+ }catch(e){lockOnline(false,e.message);}finally{onlineWorking=false;}
+}
+async function joinRoom(){
+ if(onlineWorking)return;
+ if(!dictReady)return toast('The dictionary is still loading.');
+ const code=normalizeCode($('#join-code').value);
+ if(code.length!==6){$('#online-status').textContent='Enter the six-character room code.';return;}
+ if(rooms.some(r=>r.code===code))return resume(code);
+ const name=playerName();onlineWorking=true;lockOnline(true,'Joining room '+code+'…');
+ try{
+  let g=await Net.load(code);
+  if(!g)throw Error('No room found with that code. Check the letters and try again.');
+  if(!g.waiting||await Net.guest(code))throw Error('This room already has two players. Open it on the device you used to join.');
+  const token=randomId();await Net.claim(code,{name,token});
+  const guest=await Net.guest(code);
+  if(!guest||guest.token!==token)throw Error('Another player joined this room first.');
+  g=mergeGuest(await Net.load(code)||g,guest);
+  // Keep a local copy before publishing, so reopening can recover membership.
+  openGame(g,{kind:'online',code,index:1,token});
+  if(location.search)history.replaceState(null,'',location.pathname);
+  try{const saved=await Net.save(code,g);if(G?.id===g.id&&G.rev===saved.rev){G=saved;save();}}catch{toast('You joined the room. The connection will retry when you continue.');}
+ }catch(e){lockOnline(false,e.message);}finally{onlineWorking=false;}
+}
+function resume(code){
+ const r=rooms.find(x=>x.code===code);if(r)openGame(r.game,{kind:'online',code,index:r.index,token:r.token},r.draft||[],true);
+}
+function showRoom(){
+ if(session?.kind!=='online')return;
+ const code=session.code,url=location.origin+location.pathname+'?room='+code;
+ openModal('Your game room','<div class="room-code">'+esc(code)+'</div><p>'+(G.waiting?'Your friend can enter this code under <b>Play on two phones</b>.':'You are playing with <b>'+esc(G.players[1-session.index].name)+'</b>.')+'</p>'+
+ '<div class="stack"><button class="primary" id="share-invite">Share invitation</button><button class="secondary" id="copy-code">Copy room code</button><button class="secondary" data-do="close">Back to board</button></div>'+
+ '<p class="fine">Return to this game by reopening the app on the same device.</p>','room');
+ $('#share-invite').onclick=()=>share('Play Word Stacker with me. Room code: '+code,url);
+ $('#copy-code').onclick=()=>copy(code);
+}
+async function copy(text){
+ try{await navigator.clipboard.writeText(text);toast('Copied.');}
+ catch{const a=document.createElement('textarea');a.value=text;a.style.cssText='position:fixed;opacity:0';($('#modal').open?$('#modal'):document.body).append(a);a.select();let ok=false;try{ok=document.execCommand('copy');}catch{}a.remove();toast(ok?'Copied.':text,ok?2000:5000);}
+}
+async function share(text,url){
+ if(navigator.share){try{await navigator.share({title:'Word Stacker',text,url});return;}catch(e){if(e.name==='AbortError')return;}}
+ copy(text+' '+url);
+}
+window.WS=null;
+
+/* PART TWO */
+
+function openModal(title,html,kind=''){
+ const d=$('#modal');modalKind=kind;$('#modal-title').textContent=title;$('#modal-body').innerHTML=html;
+ $('#control-pop').hidden=true;if(!d.open)d.showModal();
+}
+function closeModal(){if($('#modal').open)$('#modal').close();modalKind='';}
+$('#modal').addEventListener('click',e=>{if(e.target===$('#modal')){const r=$('#modal').getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeModal();}});
+function setup(type){
+ const replace=local&&!local.game.ended?'<p class="fine">A new local game replaces your saved local game. Online games stay saved.</p>':'';
+ openModal(type==='ai'?'Play the computer':'Pass and play',
+ (type==='ai'?'<label class="field"><span>Computer difficulty</span><select id="setup-diff"><option value="easy">Easy</option><option value="medium" selected>Medium</option><option value="hard">Hard</option></select></label>':
+ '<label class="field"><span>Players</span><select id="setup-count"><option value="2">2 players</option><option value="3">3 players</option><option value="4">4 players</option></select></label>')+
+ '<div id="names" class="names"></div>'+modeField(store.get('ws2-mode','blitz'))+'<button class="primary wide" id="start-local">Start game</button>'+replace,'setup');
+ const names=()=>{
+  const n=type==='ai'?1:+$('#setup-count').value,old=$$('[data-name]').map(i=>i.value);
+  $('#names').innerHTML=Array.from({length:n},(_,i)=>'<label class="field"><span>'+(type==='ai'?'Your name':'Player '+(i+1))+'</span><input data-name maxlength="20" placeholder="Player '+(i+1)+'" value="'+esc(old[i]||(i===0?store.get('ws2-name',''):''))+'"></label>').join('');
+ };
+ names();if($('#setup-count'))$('#setup-count').onchange=names;
+ $('#start-local').onclick=()=>{
+  if(!dictReady)return toast('The dictionary is still loading.');
+  const players=$$('[data-name]').map((el,i)=>({name:el.value.trim()||'Player '+(i+1)}));
+  if(type==='ai')players.push({name:'Computer',ai:true});
+  const mode=$('#setup-mode').value;store.set('ws2-mode',mode);local=null;
+  openGame(E.create({type,mode,difficulty:$('#setup-diff')?.value||'medium',players}),{kind:'local'});
+ };
+}
+function resultText(){
+ if(!G?.ended)return '';
+ const w=G.winners||[];
+ return w.length>1?'It’s a tie between '+w.map(i=>esc(G.players[i].name)).join(' and ')+'.':esc(G.players[w[0]]?.name||'Player')+' wins!';
+}
+function showResult(){
+ if(!G?.ended)return;
+ const sorted=G.players.slice().sort((a,b)=>b.score-a.score);
+ let best=null;for(const h of G.history)if(h.type==='play'&&(!best||h.score>best.score))best=h;
+ openModal(G.winners.length>1?'It’s a tie':G.players[G.winners[0]].name+' wins!',
+ '<ol class="results">'+sorted.map(p=>'<li><span>'+esc(p.name)+'</span><b>'+p.score+'</b></li>').join('')+'</ol>'+
+ (best?'<p>Best turn: <b>'+esc(best.words.map(w=>w.word).join(', '))+'</b> by '+esc(G.players[best.player].name)+', '+best.score+' points.</p>':'')+
+ '<div class="stack"><button class="primary" data-do="rematch">'+(G.type==='online'?'Create a rematch room':'Play again')+'</button><button class="secondary" data-do="share-score">Share score</button><button class="secondary" data-do="close">View board</button><button class="secondary" data-do="home">Main menu</button></div>','result');
+}
+function confirmBox(title,text,label,cb){
+ openModal(title,'<p>'+text+'</p><div class="stack"><button class="primary" id="confirm-action">'+label+'</button><button class="secondary" data-do="close">Cancel</button></div>','confirm');
+ $('#confirm-action').onclick=()=>{closeModal();cb();};
+}
+function rules(){
+ openModal('How to play',
+ '<div class="prose"><p><b>Make words on one shared board.</b> Your first word must cross the centre star. Later words must connect to the board. Every word, including crossing words, must be in the dictionary.</p>'+
+ '<p><b>Stack to change a letter.</b> Place a tile on top of another to replace its visible letter. The resulting words must be valid. Stacking activates the bonus square underneath again.</p>'+
+ '<p><b>Score.</b> Each tile shows its letter value. Bonus squares double or triple a letter or a whole word. Playing all seven tiles earns 50 extra points. Blanks score zero.</p>'+
+ '<p><b>Arrange your rack.</b> Slide tiles sideways to spell out a word. Drag a tile upward to place it on the board, or tap a tile and then a square.</p>'+
+ '<p><b>Swap or pass.</b> Choose which tiles you want to exchange. Both swapping and passing use your turn.</p>'+
+ '<p><b>Finish.</b> Reaching 100 points in Blitz or 200 in Quick gives every other player one final turn. Classic ends when the bag is empty and someone uses their last tile. A run of scoreless turns also ends the game.</p></div>','rules');
+}
+function controlsHTML(){
+ const key=(k,label='')=>'<span class="key '+(label?'used':'')+'"><b>'+k+'</b>'+(label?'<small>'+label+'</small>':'')+'</span>';
+ return '<div class="keyboard" aria-label="Keyboard controls">'+
+ '<div>'+key('Esc','Cancel / menu')+key('1–7','Select rack tile')+key('0','Fit board')+'</div>'+
+ '<div>'+key('Q','Rotate left')+key('E','Rotate right')+key('R','Recall all')+key('V','Flat view')+'</div>'+
+ '<div>'+key('S','Shuffle rack')+key('H','Word ideas')+key('F','Full screen')+key('M','Mute')+'</div>'+
+ '<div>'+key('← ↑ → ↓','Move cursor')+key('Space','Place / recall')+key('Enter','Play word')+key('+ / −','Zoom')+'</div></div>'+
+ '<div class="mouse-guide"><svg viewBox="0 0 70 100" aria-hidden="true"><rect x="8" y="4" width="54" height="90" rx="27"/><path d="M8 38h54M35 4v34"/><rect x="31" y="14" width="8" height="15" rx="4"/></svg><div>'+
+ '<p><b>Left mouse:</b> click tiles and squares. Drag movable tiles to move them; drag elsewhere to pan.</p>'+
+ '<p><b>Wheel:</b> zoom toward the pointer. Double-click the board to zoom in or out.</p>'+
+ '<p><b>Right-drag:</b> orbit around the table.</p></div></div>'+
+ '<h3>Touch controls</h3><ul class="touch-guide"><li>Pinch to zoom. Twist two fingers to orbit.</li><li>Pan by dragging empty squares or tiles already played.</li><li>Slide rack tiles sideways to rearrange them, or drag them up onto the board.</li><li>Double-tap the board to zoom in or out.</li></ul>';
+}
+function options(){
+ openModal('Options',
+ '<label class="field range"><span>Music <output id="music-out">'+opts.music+'</output></span><input type="range" min="0" max="100" value="'+opts.music+'" id="opt-music"></label>'+
+ '<label class="field range"><span>Sound effects <output id="sfx-out">'+opts.sfx+'</output></span><input type="range" min="0" max="100" value="'+opts.sfx+'" id="opt-sfx"></label>'+
+ '<label class="check"><input type="checkbox" id="opt-mute" '+(opts.muted?'checked':'')+'> Mute all sound</label>'+
+ '<label class="check"><input type="checkbox" id="opt-vibrate" '+(opts.vibrate?'checked':'')+'> Vibration</label>'+
+ '<label class="check"><input type="checkbox" id="opt-flat" '+(opts.flat?'checked':'')+'> Keep the board in flat view</label>'+
+ '<div class="stack modal-gap"><button class="secondary" data-do="install">Install on this device</button></div><p class="fine">'+versionText()+'</p>','options');
+ for(const k of ['music','sfx'])$('#opt-'+k).oninput=e=>{opts[k]=+e.target.value;$('#'+k+'-out').textContent=opts[k];saveOpts();if(screen==='game'&&!document.hidden)Sound.start();};
+ $('#opt-sfx').onchange=()=>Sound.play('pick');
+ $('#opt-mute').onchange=e=>{opts.muted=e.target.checked;saveOpts();};
+ $('#opt-vibrate').onchange=e=>{opts.vibrate=e.target.checked;saveOpts();};
+ $('#opt-flat').onchange=e=>{opts.flat=e.target.checked;if(viewReady)View.setFlat(opts.flat);saveOpts();if(G)render();};
+}
+function menu(){
+ openModal('Game menu','<div class="stack"><button class="primary" data-do="close">Back to board</button>'+
+ (session.kind==='online'?'<button class="secondary" data-do="room">Room '+esc(session.code)+' and invitation</button>':'')+
+ '<button class="secondary" data-do="history">Score history</button><button class="secondary" data-do="last">Show last move</button>'+
+ '<button class="secondary" data-do="controls">Controls</button><button class="secondary" data-do="rules">How to play</button><button class="secondary" data-do="options">Options</button>'+
+ (fsSupported()?'<button class="secondary" data-do="fullscreen">'+(document.fullscreenElement?'Exit full screen':'Full screen')+'</button>':'')+
+ '<button class="secondary" data-do="home">Save and go to main menu</button>'+
+ (!G.ended&&G.players.length===2&&G.type!=='local'&&canAct()?'<button class="danger" data-do="resign">Resign this game</button>':'')+
+ '</div><p class="fine">'+versionText()+'</p>','menu');
+}
+async function hint(){
+ if(!canAct())return toast('Word ideas are available on your turn.');
+ openModal('Word ideas','<p>Looking for words…</p>','hint');
+ const gen=generation,rev=G.rev;let moves;
+ try{moves=await runAI(G,G.turn,true);}catch{moves=E.findMoves(G,G.turn,'medium');}
+ if(modalKind!=='hint'||gen!==generation||G.rev!==rev)return;
+ const seen=new Set();moves=moves.filter(m=>{const w=m.words.join('/');if(seen.has(w))return false;seen.add(w);return true;}).slice(0,5);
+ $('#modal-body').innerHTML=moves.length?'<p>Choose a suggestion to place it on the board. You can change it before playing.</p><div class="stack">'+moves.map((m,i)=>'<button class="hint-choice" data-hint="'+i+'"><b>'+esc(m.words.join(' · '))+'</b><span>'+m.score+' points</span></button>').join('')+'</div>':'<p>No move found. Try swapping tiles or passing.</p>';
+ $$('[data-hint]').forEach(b=>b.onclick=()=>{
+  if(!canAct()||G.rev!==rev)return closeModal();
+  const m=moves[+b.dataset.hint];pending=m.moves.map(x=>({...x,b:getTile(x.id).l==='_',p:G.turn}));
+  selected=null;closeModal();save();render();m.moves.forEach(x=>View.focusCell(x.r,x.c));
+ });
+}
+function swapModal(){
+ if(!canAct())return;
+ const rack=G.players[G.turn].rack,chosen=new Set(rack.map(t=>t.id));
+ openModal('Swap tiles','<p>Choose the tiles to exchange. Swapping uses your turn.</p><div class="swap-tiles">'+rack.map(t=>'<button class="rack-like chosen" data-swap="'+t.id+'" aria-pressed="true">'+tileHTML(t)+'</button>').join('')+
+ '</div><div class="swap-bulk"><button class="link" id="swap-none">Select none</button><button class="link" id="swap-all">Select all</button></div><div class="stack"><button class="primary" id="swap-go"></button><button class="secondary" data-do="close">Cancel</button></div>','swap');
+ const update=()=>{$$('[data-swap]').forEach(b=>{const on=chosen.has(+b.dataset.swap);b.classList.toggle('chosen',on);b.setAttribute('aria-pressed',String(on));});$('#swap-go').textContent='Swap '+chosen.size+' tile'+(chosen.size===1?'':'s');$('#swap-go').disabled=!chosen.size;};
+ $$('[data-swap]').forEach(b=>b.onclick=()=>{const id=+b.dataset.swap;chosen.has(id)?chosen.delete(id):chosen.add(id);update();});
+ $('#swap-none').onclick=()=>{chosen.clear();update();};$('#swap-all').onclick=()=>{rack.forEach(t=>chosen.add(t.id));update();};
+ $('#swap-go').onclick=()=>{closeModal();commit({type:'swap',ids:[...chosen]});};update();
+}
+
+function fsSupported(){return !!(document.fullscreenEnabled&&document.documentElement.requestFullscreen);}
+async function fullscreen(){
+ try{if(document.fullscreenElement)await document.exitFullscreen();else if(fsSupported())await document.documentElement.requestFullscreen({navigationUI:'hide'});else install();}
+ catch{toast('Full screen is unavailable here. You can install the app instead.');}
+ setTimeout(updateFullscreen,150);
+}
+function updateFullscreen(){
+ const on=!!document.fullscreenElement;
+ $$('[data-do="fullscreen"]').forEach(b=>{
+  if(b.classList.contains('icon'))b.innerHTML='<svg><use href="#i-'+(on?'unfull':'full')+'"/></svg>';else b.textContent=on?'Exit full screen':'Full screen';
+  b.title=on?'Exit full screen':'Full screen';b.setAttribute('aria-label',b.title);b.setAttribute('aria-pressed',String(on));
+ });
+ if(viewReady&&screen==='game')requestAnimationFrame(()=>View.resize());
+}
+async function install(){
+ if(installEvent){const e=installEvent;installEvent=null;e.prompt();await e.userChoice.catch(()=>{});return;}
+ openModal('Install Word Stacker','<div class="prose"><p><b>iPhone or iPad:</b> open this page in Safari, tap Share, then <b>Add to Home Screen</b>.</p><p><b>Android:</b> open the browser menu and tap <b>Install app</b> or <b>Add to Home screen</b>.</p><p><b>Laptop:</b> use the install icon in the address bar or the browser menu.</p><p>Install the app before starting a game if possible. Some devices keep separate saved games in the browser and the installed app.</p></div>','install');
+}
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvent=e;});
+
+function beginDrag(id,x,y,fromBoard=false,touch=false){
+ const t=getTile(id);if(!t)return;
+ $('#drag-layer').innerHTML='<div class="drag-tile p'+viewer()+'">'+tileHTML(t)+'</div>';
+ drag={id,fromBoard,x,y,touch,mode:fromBoard?'board':'rack'};
+ rackEls.get(id)?.classList.add('dragging');if(fromBoard)View.hideTile(id,true);
+ const r=$('#rack').getBoundingClientRect(),tr=$('.tray').getBoundingClientRect();
+ drag.rackRect=r;drag.trayRect=tr;
+ const items=[...rackEls.values()];drag.centers=items.map(el=>{const b=el.getBoundingClientRect();return b.left+b.width/2;});
+ drag.original=G.players[viewer()].rack.map(t=>t.id);drag.order=drag.original.slice();
+ drag.slotWidth=items.length>1?Math.abs(drag.centers[1]-drag.centers[0]):(items[0]?.offsetWidth||44);
+ Sound.play('pick');moveDrag(x,y);
+}
+function moveDrag(x,y){
+ if(!drag)return;drag.x=x;drag.y=y;
+ const r=drag.rackRect;
+ const inRack=x>=r.left-18&&x<=r.right+18&&y>=r.top-22&&y<=r.bottom+22;
+ if(!drag.fromBoard){const was=drag.mode;drag.mode=inRack?'rack':'board';if(was!==drag.mode&&drag.mode==='board')rackEls.forEach(el=>el.style.transform='');}
+ const lift=drag.touch&&drag.mode==='board'?38:0;
+ const layer=$('#drag-layer').firstElementChild;
+ if(layer)layer.style.transform='translate3d('+(x-24)+'px,'+(y-24-lift)+'px,0) rotate(-4deg)';
+ if(drag.mode==='rack'){
+  let index=0;drag.original.forEach((id,i)=>{if(id!==drag.id&&x>drag.centers[i])index++;});
+  const order=drag.original.filter(id=>id!==drag.id);order.splice(index,0,drag.id);drag.order=order;
+  drag.original.forEach((id,i)=>{if(id!==drag.id){const el=rackEls.get(id);if(el)el.style.transform='translateX('+((order.indexOf(id)-i)*drag.slotWidth)+'px)';}});
+  View.showHover(null);
+ }else View.showHover(canAct()?View.dropCell(x,y-lift):null);
+}
+function resetRack(){rackEls.forEach(el=>{el.style.transform='';el.classList.remove('dragging');});$('#drag-layer').innerHTML='';if(viewReady)View.showHover(null);}
+function finishDrag(){
+ if(!drag)return;const d=drag;drag=null;resetRack();
+ if(d.mode==='rack'){
+  const p=G.players[viewer()],map=new Map(p.rack.map(t=>[t.id,t]));
+  p.rack=d.order.map(id=>map.get(id)).filter(Boolean);save();Sound.play('place');render();return;
+ }
+ const cell=View.dropCell(d.x,d.y-(d.touch?38:0));
+ if(cell&&canAct()){place(d.id,cell);return;}
+ const tr=d.trayRect;
+ if(d.fromBoard&&d.x>=tr.left&&d.x<=tr.right&&d.y>=tr.top&&d.y<=tr.bottom){pending=pending.filter(p=>p.id!==d.id);Sound.play('pick');save();}
+ render();
+}
+function cancelDrag(){if(!drag)return;const id=drag.id;drag=null;resetRack();if(viewReady)View.hideTile(id,false);}
+let rackPress=null,suppressClick=false;
+$('#rack').addEventListener('pointerdown',e=>{
+ const el=e.target.closest('.rack-tile');if(!el||el.disabled||!canReorder()||rackPress||drag)return;
+ if(e.pointerType==='mouse'&&e.button!==0)return;
+ rackPress={id:+el.dataset.id,pointerId:e.pointerId,x:e.clientX,y:e.clientY,touch:e.pointerType!=='mouse'};
+ try{el.setPointerCapture(e.pointerId);}catch{}
+});
+window.addEventListener('pointermove',e=>{
+ if(!rackPress||e.pointerId!==rackPress.pointerId)return;
+ if(!drag&&Math.hypot(e.clientX-rackPress.x,e.clientY-rackPress.y)>8)beginDrag(rackPress.id,e.clientX,e.clientY,false,rackPress.touch);
+ if(drag){e.preventDefault();moveDrag(e.clientX,e.clientY);}
+},{passive:false});
+window.addEventListener('pointerup',e=>{
+ if(!rackPress||e.pointerId!==rackPress.pointerId)return;
+ rackPress=null;if(drag){suppressClick=true;finishDrag();setTimeout(()=>suppressClick=false,350);}
+});
+function abortRack(){rackPress=null;if(drag){cancelDrag();if(G)render();}}
+window.addEventListener('pointercancel',e=>{if(rackPress&&e.pointerId===rackPress.pointerId)abortRack();});
+window.addEventListener('blur',abortRack);
+$('#rack').addEventListener('click',e=>{
+ const el=e.target.closest('.rack-tile');if(!el||suppressClick||!canAct())return;
+ const id=+el.dataset.id;selected=selected===id?null:id;Sound.play('pick');renderRack(false);renderPreview();
+});
+
+function initView(){
+ try{
+ View.init($('#stage'),{
+  canDrag:()=>canAct(),wantsHover:()=>canAct()&&selected!==null,
+  height:(r,c)=>G?G.board[r][c].length+(pending.some(p=>p.id!==drag?.id&&p.r===r&&p.c===c)?1:0):0,
+  dragStart:(hit,e)=>beginDrag(hit.id,e.clientX,e.clientY,true,e.pointerType!=='mouse'),
+  dragMove:(x,y)=>moveDrag(x,y),dragEnd:()=>finishDrag(),
+  dragCancel:()=>{cancelDrag();if(G)render();},
+  frame:dt=>{if(drag?.mode==='board'&&View.autoPan(dt,drag.x,drag.y))View.showHover(View.dropCell(drag.x,drag.y-(drag.touch?38:0)));},
+  tap:cell=>{
+   if(!cell)return false;cursor={r:cell.r,c:cell.c};
+   if(canAct()){
+    if(selected!==null){place(selected,cell);return true;}
+    if(cell.pending){pending=pending.filter(p=>p.id!==cell.id);Sound.play('pick');save();render();return true;}
+   }
+   const st=G.board[cell.r][cell.c];if(st.length>1)toast('Stack from the bottom: '+st.map(t=>t.l).join(' → '),1800);
+   return false;
+  }
+ });viewReady=true;
+ }catch(e){console.error(e);toast('The board could not start. This game needs a browser with WebGL enabled.',8000);}
+}
+
+let updating=false;
+async function action(a){
+ Sound.unlock();
+ switch(a){
+ case 'close':return closeModal();
+ case 'new-ai':return setup('ai');
+ case 'new-local':return setup('local');
+ case 'online':return onlineModal();
+ case 'continue':if(local)return openGame(local.game,{kind:'local'},local.draft||[],true);return;
+ case 'home':return home();
+ case 'rules':return rules();
+ case 'controls':return openModal('Controls',controlsHTML(),'controls');
+ case 'options':return options();
+ case 'install':return install();
+ case 'fullscreen':return fullscreen();
+ case 'mute':opts.muted=!opts.muted;saveOpts();if(screen==='game')Sound.start();return;
+ case 'menu':if(busy)return toast('Saving your turn…');return menu();
+ case 'room':return showRoom();
+ case 'history':return openModal('Score history',historyHTML(),'history');
+ case 'hint':return hint();
+ case 'fit':return View.reset();
+ case 'flat':opts.flat=!opts.flat;View.setFlat(opts.flat);saveOpts();return render();
+ case 'rotate-left':return View.rotate(-Math.PI/6);
+ case 'rotate-right':return View.rotate(Math.PI/6);
+ case 'zoom-in':return View.zoom(1.3);
+ case 'zoom-out':return View.zoom(1/1.3);
+ case 'ready':handoff=false;save();return render();
+ case 'result':return showResult();
+ case 'shuffle':{
+  if(!canReorder())return;
+  const p=G.players[viewer()],old=p.rack.map(t=>t.id).join(',');
+  if(p.rack.length>1){let n=0;do{E.shuffle(p.rack);}while(p.rack.map(t=>t.id).join(',')===old&&++n<8);}
+  Sound.play('paper');save();return renderRack();
+ }
+ case 'recall':if(canAct()){pending=[];selected=null;Sound.play('pick');save();render();}return;
+ case 'swap':return swapModal();
+ case 'pass':if(canAct())return confirmBox('Pass this turn?','Any tiles you have not played will return to your rack.','Pass turn',()=>commit({type:'pass'}));return;
+ case 'submit':if(canAct()&&pending.length)return commit({type:'play',moves:pending.map(p=>({id:p.id,r:p.r,c:p.c,l:p.l}))});return;
+ case 'resign':if(canAct())return confirmBox('Resign this game?','The other player will win.','Resign',()=>commit({type:'resign'}));return;
+ case 'last':{
+  closeModal();const h=[...G.history].reverse().find(h=>h.type==='play');
+  if(h){View.animate(h.cells);h.cells.forEach(c=>View.focusCell(...c));toast(G.players[h.player].name+': '+h.words.map(w=>w.word).join(', ')+' +'+h.score);}
+  else toast('No words have been played yet.');return;
+ }
+ case 'share-score':return share('Word Stacker — '+G.players.map(p=>p.name+': '+p.score).join(' · '),location.origin+location.pathname);
+ case 'rematch':{
+  const old=G;closeModal();
+  if(old.type==='online'){store.set('ws2-name',old.players[session.index].name);home();onlineModal();createRoom();return;}
+  const players=old.players.map(p=>({name:p.name,ai:p.ai}));if(players.length>1)players.push(players.shift());
+  local=null;return openGame(E.create({type:old.type,mode:old.mode,difficulty:old.difficulty,players}),{kind:'local'});
+ }
+ case 'update':save();updating=true;if(swReg?.waiting)swReg.waiting.postMessage({type:'SKIP_WAITING'});else location.reload();return;
+ }
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('[data-do]');if(b&&!b.disabled)action(b.dataset.do);
+ const r=e.target.closest('[data-room]');if(r){Sound.unlock();resume(r.dataset.room);}
+});
+document.addEventListener('keydown',e=>{
+ if($('#modal').open)return;
+ if(e.key==='Escape'){$('#control-pop').hidden=true;if(screen==='game'){if(selected!==null||drag){selected=null;cancelDrag();render();}else action('menu');}return;}
+ if(screen!=='game'||e.ctrlKey||e.metaKey||e.altKey||e.target.matches('input,select,textarea'))return;
+ const k=e.key.toLowerCase();
+ if(k==='enter'){if(e.target.closest('button'))return;e.preventDefault();action('submit');return;}
+ if(k.startsWith('arrow')){
+  e.preventDefault();
+  if(k==='arrowleft')cursor.c=Math.max(0,cursor.c-1);
+  if(k==='arrowright')cursor.c=Math.min(14,cursor.c+1);
+  if(k==='arrowup')cursor.r=Math.max(0,cursor.r-1);
+  if(k==='arrowdown')cursor.r=Math.min(14,cursor.r+1);
+  View.showHover(cursor);View.focusCell(cursor.r,cursor.c);return;
+ }
+ if(k===' '){
+  if(e.target.closest('button'))return;e.preventDefault();
+  if(selected!==null)place(selected,cursor);
+  else if(canAct()){pending=pending.filter(p=>!(p.r===cursor.r&&p.c===cursor.c));save();render();}
+  return;
+ }
+ if(/^[1-7]$/.test(k)){if(canAct()){const t=G.players[viewer()].rack[+k-1];if(t&&!pending.some(p=>p.id===t.id)){selected=t.id;renderRack(false);renderPreview();}}return;}
+ const map={r:'recall',s:'shuffle',h:'hint',f:'fullscreen',m:'mute','0':'fit',v:'flat',q:'rotate-left',e:'rotate-right','+':'zoom-in','=':'zoom-in','-':'zoom-out'};
+ if(map[k]){e.preventDefault();action(map[k]);}
+});
+let popTimer;
+document.addEventListener('pointerover',e=>{
+ if(e.pointerType!=='mouse')return;
+ const b=e.target.closest('.controls-hover');if(!b||b.closest('#modal'))return;
+ clearTimeout(popTimer);const p=$('#control-pop');p.innerHTML=controlsHTML();p.hidden=false;
+});
+document.addEventListener('pointerout',e=>{
+ if(e.target.closest?.('.controls-hover')||e.target.closest?.('#control-pop')){
+  clearTimeout(popTimer);popTimer=setTimeout(()=>{if(!$('#control-pop').matches(':hover'))$('#control-pop').hidden=true;},200);
+ }
+});
+
+async function boot(){
+ $$('.version').forEach(e=>e.textContent=versionText());
+ $$('.toolset').forEach(el=>el.innerHTML='<button class="icon" data-do="mute" aria-label="Mute sound"></button><button class="icon" data-do="fullscreen" aria-label="Full screen"></button>');
+ updateFullscreen();Sound.apply();
+ try{await Promise.race([Promise.all([document.fonts.load('700 20px "Zilla Slab"'),document.fonts.load('16px Onest')]),new Promise(r=>setTimeout(r,1500))]);}catch{}
+ initView();renderHome();
+ try{
+  const r=await fetch('./assets/data/dictionary.txt');if(!r.ok)throw Error('Dictionary unavailable');
+  E.setWords((await r.text()).split(/\r?\n/));dictReady=true;
+ }catch{toast('Could not load the dictionary. Reconnect and reopen the app.',10000);return;}
+ const active=store.get('ws2-active',null),invite=normalizeCode(new URLSearchParams(location.search).get('room'));
+ if(invite){if(rooms.some(r=>r.code===invite))resume(invite);else onlineModal(invite);}
+ else if(active?.kind==='online'&&rooms.some(r=>r.code===active.code))resume(active.code);
+ else if(active?.kind==='local'&&local&&!local.game.ended)openGame(local.game,{kind:'local'},local.draft||[],true);
+ if(screen==='home')refreshHome();
+ document.documentElement.dataset.ready='true';
+}
+window.addEventListener('pagehide',save);
+document.addEventListener('visibilitychange',async()=>{
+ save();Sound.apply();
+ if(document.hidden)return;
+ if(screen==='game'&&session?.kind==='online'){
+  const gen=generation;watch();await sync();
+  if(gen===generation&&G&&canAct())toast('Your turn. Welcome back.');
+ }else if(screen==='home')refreshHome();
+});
+window.addEventListener('online',()=>screen==='game'?sync():refreshHome());
+document.addEventListener('fullscreenchange',updateFullscreen);
+window.addEventListener('resize',()=>{abortRack();if(viewReady&&screen==='game')requestAnimationFrame(()=>View.resize());});
+if('serviceWorker' in navigator){
+ window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'}).then(reg=>{
+  swReg=reg;const ready=()=>{if(reg.waiting&&navigator.serviceWorker.controller)$('#update').hidden=false;};
+  ready();reg.addEventListener('updatefound',()=>reg.installing?.addEventListener('change',ready));
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)reg.update().catch(()=>{});});
+ }).catch(e=>console.warn('Offline support unavailable',e)));
+ let refreshing=false;
+ navigator.serviceWorker.addEventListener('controllerchange',()=>{if(updating&&!refreshing){refreshing=true;location.reload();}});
+}
+window.WordStacker={get game(){return G;},get pending(){return pending;},get busy(){return busy;},version:VERSION};
+boot();
+})();
