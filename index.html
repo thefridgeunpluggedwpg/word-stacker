@@ -9,7 +9,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Word Stacker">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png">
 <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
@@ -27,7 +27,7 @@
 <meta name="twitter:title" content="Word Stacker">
 <meta name="twitter:description" content="Stack letter tiles. Change words. Win the table.">
 <meta name="twitter:image" content="https://thefridgeunpluggedwpg.github.io/word-stacker/assets/share-v21.png">
-<link rel="stylesheet" href="./style.css?v=2.3.1">
+<link rel="stylesheet" href="./style.css?v=2.3.2">
 </head>
 <body>
 <main id="home" class="home">
@@ -77,8 +77,8 @@
  </header>
  <section id="stage" class="stage">
   <div class="view-tools">
-   <button class="view-btn" data-do="fit" title="Fit whole board (0)"><svg><use href="#i-fit"/></svg><span>Fit board</span></button>
-   <button class="view-btn" data-do="flat" id="flat-btn" aria-pressed="false" title="Toggle flat view (V)"><svg><use href="#i-flat"/></svg><span>Flat view</span></button>
+   <button class="view-btn" data-do="fit" aria-label="Fit board" title="Fit whole board (0)"><svg><use href="#i-fit"/></svg><span>Fit board</span></button>
+   <button class="view-btn" data-do="flat" id="flat-btn" aria-label="Flat view" aria-pressed="false" title="Toggle flat view (V)"><svg><use href="#i-flat"/></svg><span>Flat view</span></button>
    <button class="view-btn icon-only" data-do="rotate-left" aria-label="Rotate left" title="Rotate left (Q)"><svg><use href="#i-left"/></svg></button>
    <button class="view-btn icon-only" data-do="rotate-right" aria-label="Rotate right" title="Rotate right (E)"><svg><use href="#i-right"/></svg></button>
    <button class="view-btn icon-only zoom-btn" data-do="zoom-in" aria-label="Zoom in" title="Zoom in (+)"><svg><use href="#i-plus"/></svg></button>
@@ -111,7 +111,7 @@
 <div id="drag-layer" aria-hidden="true"></div>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 <div id="update" hidden>A new version is ready. <button data-do="update">Update now</button></div>
-<dialog id="modal"><div class="modal-head"><h2 id="modal-title"></h2><button class="icon" data-do="close" aria-label="Close"><svg><use href="#i-close"/></svg></button></div><div id="modal-body"></div></dialog>
+<dialog id="modal"><div class="modal-head"><h2 id="modal-title"></h2><div class="modal-controls"><div class="toolset"></div><button class="icon" data-do="close" aria-label="Close"><svg><use href="#i-close"/></svg></button></div></div><div id="modal-body"></div></dialog>
 <div id="control-pop" class="control-pop" hidden></div>
 
 <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -131,10 +131,10 @@
 <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></symbol>
 <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM17 9l5 6m0-6-5 6"/></symbol>
 </svg>
-<script src="./vendor/three.min.js?v=2.3.1"></script>
-<script src="./js/engine.js?v=2.3.1"></script>
-<script src="./js/net.js?v=2.3.1"></script>
-<script src="./js/view.js?v=2.3.1"></script>
-<script src="./js/app.js?v=2.3.1"></script>
+<script src="./vendor/three.min.js?v=2.3.2"></script>
+<script src="./js/engine.js?v=2.3.2"></script>
+<script src="./js/net.js?v=2.3.2"></script>
+<script src="./js/view.js?v=2.3.2"></script>
+<script src="./js/app.js?v=2.3.2"></script>
 </body>
 </html>

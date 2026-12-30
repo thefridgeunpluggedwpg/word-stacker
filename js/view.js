@@ -477,6 +477,7 @@ function init(el,hnd){
  hover=new THREE.Mesh(new THREE.PlaneGeometry(.96,.96),new THREE.MeshBasicMaterial({color:'#e3a72f',transparent:true,opacity:.65,depthWrite:false,side:THREE.DoubleSide}));
  hover.rotation.x=-Math.PI/2;hover.visible=false;scene.add(hover);
  new ResizeObserver(resize).observe(host);
+ matchMedia('(min-width:1000px) and (min-height:541px)').addEventListener('change',()=>{if(host.clientWidth>0)resize();});
  bind();resize();requestAnimationFrame(loop);
 }
 let faceTop=.13;
@@ -660,8 +661,9 @@ function updateCamera(){
  const tools=document.querySelector('.view-tools');
  if(tools){if(desktopTools&&tools.parentElement===host)document.querySelector('.game-head').insertBefore(tools,document.querySelector('.game-head .toolset'));else if(!desktopTools&&tools.parentElement!==host)host.appendChild(tools);}
  let reserved=0,reservedRight=0;
+ const phoneLandscape=matchMedia('(orientation:landscape) and (max-height:540px)').matches;
  const activeTopBar=host?.querySelector('.view-tools');
- if(activeTopBar){
+ if(activeTopBar&&!phoneLandscape){
   if(activeTopBar.offsetHeight>activeTopBar.offsetWidth*1.5)reservedRight=Math.min(w*.3,activeTopBar.offsetWidth+22);
   else reserved=Math.min(h*.25,activeTopBar.offsetTop+activeTopBar.offsetHeight+4);
  }
@@ -673,6 +675,11 @@ function updateCamera(){
  let dist=Math.max(fitV*h/Math.max(1,h-reserved),fitH*w/Math.max(1,w-reservedRight))/cam.zoom*lensScale;
  // Pull back as the camera tilts so the table and room stay in view.
  dist*=1+lens*(wide?1.7:.7);
+ if(phoneLandscape){
+  // Fit the full board to the available height; camera controls sit beside it.
+  dist=Math.max(fitV,fitH)/cam.zoom*lensScale*(8.15/8.65);
+  dist*=1+lens*.65;
+ }
  camera.setViewOffset(w,h,reservedRight/2,-reserved/2,w,h);
  // Give rotated overview enough room to keep the whole board visible.
  const extra=1+(Math.abs(Math.sin(yaw))+Math.abs(Math.cos(yaw))-1)*.0;
@@ -934,6 +941,7 @@ function loop(now){
  requestAnimationFrame(loop);
  const dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;
  if(!active||document.hidden)return;
+ if(host.clientWidth>0&&host.clientHeight>0&&(Math.abs(host.clientWidth-w)>1||Math.abs(host.clientHeight-h)>1))resize();
  if(!interacting&&(Math.abs(vx)>.01||Math.abs(vz)>.01)){
   target.x+=vx*dt;target.z+=vz*dt;
   const lim=boundsFor(target.zoom);

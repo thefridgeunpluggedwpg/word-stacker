@@ -1,6 +1,6 @@
 'use strict';
 (()=>{
-const VERSION='2.3.1',CHANNEL='live';
+const VERSION='2.3.2',CHANNEL='live';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={
@@ -122,19 +122,88 @@ function home(){
  store.set('ws2-active',null);setScreen('home');renderHome();
  if(location.search)history.replaceState(null,'',location.pathname);
 }
+let roomGesture=null,roomRenderPending=false,roomSuppressUntil=0;
+function roomTime(g){
+ const last=[...(g.history||[])].reverse().find(h=>Number.isFinite(h.at));
+ const t=last?.at||g.updated;
+ if(!Number.isFinite(t))return 'Last played: not recorded';
+ const prefix=last?'Last played':'Created';
+ const mins=Math.max(0,Math.floor((Date.now()-t)/60000));
+ let when;
+ if(mins<1)when='just now';
+ else if(mins<60)when=mins+' min ago';
+ else if(mins<24*60)when=Math.floor(mins/60)+' hr ago';
+ else if(mins<48*60)when='yesterday';
+ else when=new Date(t).toLocaleDateString(undefined,{month:'short',day:'numeric',...(new Date(t).getFullYear()!==new Date().getFullYear()?{year:'numeric'}:{})});
+ return prefix+' '+when;
+}
+function roomName(r){
+ const g=r.game,o=g.players[1-r.index];
+ return g.waiting?'Waiting for opponent':(o?.name||'Opponent');
+}
+function miniBoard(g){
+ const occupied=[];
+ (g.board||[]).forEach((row,y)=>row.forEach((st,x)=>{if(st.length)occupied.push([x,y,st[st.length-1]]);}));
+ let size=7,left=4,top=4;
+ if(occupied.length){
+  const xs=occupied.map(t=>t[0]),ys=occupied.map(t=>t[1]);
+  const x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+  size=Math.min(15,Math.max(5,x1-x0+1,y1-y0+1));
+  left=Math.max(0,Math.min(15-size,Math.floor((x0+x1-size+1)/2)));
+  top=Math.max(0,Math.min(15-size,Math.floor((y0+y1-size+1)/2)));
+ }
+ const unit=58/size;
+ let cells='';
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  const st=g.board?.[top+y]?.[left+x]||[],t=st[st.length-1];
+  const color=t?(t.p===0?'#4db8ff':t.p===1?'#ff5360':t.p===2?'#66df8c':'#d8a1ff'):((x+y)%2?'#173d91':'#204aa4');
+  cells+='<rect x="'+(1.5+x*unit).toFixed(2)+'" y="'+(1.5+y*unit).toFixed(2)+'" width="'+(unit-1).toFixed(2)+'" height="'+(unit-1).toFixed(2)+'" rx="1" fill="'+color+'"/>';
+ }
+ if(!occupied.length)cells+='<path d="M30 20l3 7 7.5.7-5.7 5 1.7 7.3-6.5-3.9-6.5 3.9 1.7-7.3-5.7-5 7.5-.7z" fill="#ffc21a"/>';
+ return '<svg class="room-board" viewBox="0 0 61 61" aria-hidden="true"><rect width="61" height="61" fill="#12348f"/>'+cells+'</svg>';
+}
 function renderHome(){
+ if(roomGesture){roomRenderPending=true;return;}
  const c=$('#continue');c.hidden=!local||local.game.ended;
  c.textContent=local?.game.type==='ai'?'Continue against the computer':'Continue pass and play';
- const box=$('#saved-games');box.hidden=!rooms.length;
- let html='';
- if(rooms.length)html='<h2>Your online games</h2><div class="room-list">'+rooms.map(r=>{
-  const g=r.game,o=g.players[1-r.index];
-  const status=g.ended?'Finished':g.waiting?'Waiting for a friend':g.turn===r.index?'Your turn':esc(o.name)+'’s turn';
-  return '<button class="room-entry '+(!g.ended&&!g.waiting&&g.turn===r.index?'is-mine':'')+'" data-room="'+esc(r.code)+'"><span><b>'+esc(r.code)+'</b><small>'+esc(o.name)+'</small></span><span>'+status+'<small>'+g.players[r.index].score+' – '+o.score+'</small></span></button>';
- }).join('')+'</div>';
+ const box=$('#saved-games');box.hidden=false;
+ let html='<div class="saved-heading"><h2>Your online games</h2></div>';
+ if(rooms.length){
+  const sorted=rooms.slice().sort((a,b)=>(b.game.updated||0)-(a.game.updated||0));
+  html+='<div class="room-list">'+sorted.map(r=>{
+   const g=r.game,o=g.players[1-r.index]||{},mine=!g.ended&&!g.waiting&&g.turn===r.index;
+   const state=g.ended?'finished':g.waiting?'waiting':mine?'mine':'theirs';
+   const status=g.ended?'Finished':g.waiting?'Waiting':mine?'Your turn':'Their turn';
+   const name=roomName(r);
+   return '<div class="room-slot"><span class="room-remove-hint" aria-hidden="true">Remove</span>'+
+    '<button type="button" class="room-entry is-'+state+'" data-room="'+esc(r.code)+'" aria-describedby="room-help" aria-keyshortcuts="Delete">'+
+    '<span class="room-top"><span class="room-ticket">ROOM '+esc(r.code)+'</span><span class="room-status">'+status+'</span></span>'+
+    '<span class="room-main">'+miniBoard(g)+
+      '<span class="room-info"><span class="room-kind">'+(g.waiting?'Invitation':'Playing against')+'</span><strong>'+esc(name)+'</strong></span>'+
+      '<span class="room-score"><span>You</span><b>'+esc(g.players[r.index]?.score??0)+'</b><i aria-hidden="true">:</i><b>'+esc(o.score??0)+'</b><span>'+(g.waiting?'Friend':'Them')+'</span></span>'+
+    '</span>'+
+    '<span class="room-bottom"><span class="room-time">'+esc(roomTime(g))+'</span><span class="room-go">'+(g.ended?'View result':'Continue')+' <span aria-hidden="true">›</span></span></span>'+
+    '</button></div>';
+  }).join('')+'</div><p class="room-help" id="room-help">Swipe a card or press and hold it to remove the game from this list.</p>';
+ }else{
+  html+='<div class="room-empty"><span class="room-empty-tiles" aria-hidden="true"><i>P</i><i>L</i><i>A</i><i>Y</i></span>'+
+   '<div><strong>No online games yet</strong><p>Start a game with a friend, or join one with their room code. Your games will be saved here.</p>'+
+   '<button type="button" class="secondary small room-empty-start" data-do="online">Start or join a game</button></div></div>';
+ }
  const stats=store.get('ws2-stats',{games:0,best:0});
- if(stats.games){box.hidden=false;html+='<p class="stats">Games finished: '+stats.games+' · Best score: '+stats.best+'</p>';}
+ if(stats.games)html+='<p class="stats">Games finished: '+stats.games+' · Best score: '+stats.best+'</p>';
  box.innerHTML=html;
+}
+function askRemoveRoom(code){
+ const r=rooms.find(x=>x.code===code);if(!r||screen!=='home'||$('#modal').open)return;
+ const g=r.game,id=g.id;
+ const label=g.waiting?'the game waiting in room '+code:'your game with '+roomName(r);
+ confirmBox('Remove saved game?',
+  'Remove '+esc(label)+(g.waiting?'':' (room '+esc(code)+')')+' from this device? This removes your saved copy and any unplayed tiles. It does not end the game for the other player.',
+  'Remove game',()=>{
+   rooms=rooms.filter(x=>!(x.code===code&&x.game.id===id));
+   store.set('ws2-rooms',rooms);renderHome();toast('Game removed from this device.');
+  });
 }
 async function refreshHome(){
  await Promise.all(rooms.filter(r=>!r.game.ended).slice(0,3).map(async r=>{
@@ -816,7 +885,7 @@ window.WS=null;
 /* PART TWO */
 
 function openModal(title,html,kind=''){
- const d=$('#modal');modalKind=kind;$('#modal-title').textContent=title;$('#modal-body').innerHTML=html;
+ const d=$('#modal');modalKind=kind;d.dataset.kind=kind;$('#modal-title').textContent=title;$('#modal-body').innerHTML=html;
  $('#control-pop').hidden=true;if(!d.open)d.showModal();
 }
 function closeModal(){if($('#modal').open)$('#modal').close();modalKind='';}
@@ -907,8 +976,10 @@ function menu(){
  openModal('Game menu','<div class="stack"><button class="primary" data-do="close">Back to board</button>'+
  (session.kind==='online'?'<button class="secondary" data-do="room">Room '+esc(session.code)+' and invitation</button>':'')+
  '<button class="secondary" data-do="history">Score history</button><button class="secondary" data-do="last">Show last move</button>'+
+ '<button class="secondary landscape-menu-action" data-do="hint"'+(canAct()?'':' disabled')+'>Word ideas</button>'+
+ '<button class="secondary landscape-menu-action" data-do="swap"'+(canAct()&&G.bag.length>=7?'':' disabled')+'>Swap tiles</button>'+
+ '<button class="secondary landscape-menu-action" data-do="pass"'+(canAct()?'':' disabled')+'>Pass turn</button>'+
  '<button class="secondary" data-do="controls">Controls</button><button class="secondary" data-do="rules">How to play</button><button class="secondary" data-do="options">Options</button>'+
- (fsSupported()?'<button class="secondary" data-do="fullscreen">'+(document.fullscreenElement?'Exit full screen':'Full screen')+'</button>':'')+
  '<button class="secondary" data-do="home">Save and go to main menu</button>'+
  (!G.ended&&G.players.length===2&&G.type!=='local'&&canAct()?'<button class="danger" data-do="resign">Resign this game</button>':'')+
  '</div><p class="fine">'+versionText()+'</p>','menu');
@@ -1107,6 +1178,82 @@ async function action(a){
  case 'check-update':return updateGame(true);
  }
 }
+{
+ const box=$('#saved-games');
+ const finish=()=>{
+  const d=roomGesture;if(!d)return;
+  clearTimeout(d.timer);roomGesture=null;
+  d.card.style.transform='';d.card.classList.remove('swiping');
+  d.card.parentElement?.classList.remove('reveal-remove');
+  if(roomRenderPending){roomRenderPending=false;renderHome();}
+ };
+ const trigger=()=>{
+  const d=roomGesture;if(!d||d.triggered)return;
+  d.triggered=true;roomSuppressUntil=Date.now()+1000;
+  buzz(15);askRemoveRoom(d.code);
+ };
+ box.addEventListener('pointerdown',e=>{
+  const card=e.target.closest('.room-entry[data-room]');
+  if(!card||roomGesture||(e.pointerType==='mouse'&&e.button!==0))return;
+  roomSuppressUntil=0;
+  roomGesture={card,code:card.dataset.room,id:e.pointerId,x:e.clientX,y:e.clientY,dx:0,swiping:false,triggered:false,timer:0};
+  roomGesture.timer=setTimeout(trigger,600);
+ });
+ window.addEventListener('pointermove',e=>{
+  const d=roomGesture;if(!d||e.pointerId!==d.id)return;
+  const dx=e.clientX-d.x,dy=e.clientY-d.y;
+  if(d.triggered)return;
+  if(Math.hypot(dx,dy)>9)clearTimeout(d.timer);
+  if(!d.swiping&&Math.abs(dy)>10&&Math.abs(dy)>Math.abs(dx)){roomSuppressUntil=Date.now()+500;finish();return;}
+  if(!d.swiping&&Math.abs(dx)>12&&Math.abs(dx)>Math.abs(dy)*1.3){
+   d.swiping=true;d.card.classList.add('swiping');d.card.parentElement.classList.add('reveal-remove');
+   try{d.card.setPointerCapture(e.pointerId);}catch{}
+  }
+  if(d.swiping){
+   e.preventDefault();d.dx=dx;
+   d.card.style.transform='translateX('+Math.max(-140,Math.min(140,dx))+'px)';
+  }
+ },{passive:false});
+ window.addEventListener('pointerup',e=>{
+  const d=roomGesture;if(!d||e.pointerId!==d.id)return;
+  if(d.swiping||d.triggered)roomSuppressUntil=Date.now()+1000;
+  if(d.swiping&&!d.triggered&&Math.abs(d.dx)>=80)trigger();
+  finish();
+ });
+ box.addEventListener('touchmove',e=>{
+  if(roomGesture&&(roomGesture.swiping||roomGesture.triggered)&&e.cancelable)e.preventDefault();
+ },{passive:false});
+ box.addEventListener('touchend',e=>{
+  if(Date.now()<roomSuppressUntil&&e.cancelable)e.preventDefault();
+ },{passive:false});
+ const cancel=e=>{
+  const d=roomGesture;if(!d||e.pointerId!==d.id)return;
+  if(d.swiping||d.triggered)roomSuppressUntil=Date.now()+1000;
+  finish();
+ };
+ window.addEventListener('pointercancel',cancel);
+ window.addEventListener('blur',e=>{if(e.target===window)finish();});
+ document.addEventListener('pointerdown',e=>{
+  if(!roomGesture)roomSuppressUntil=0;
+ },true);
+ document.addEventListener('click',e=>{
+  if(e.detail!==0&&Date.now()<roomSuppressUntil&&
+     (e.target.closest('.room-entry')||e.target===$('#modal')||e.target.closest('#modal'))){
+   e.preventDefault();e.stopImmediatePropagation();roomSuppressUntil=0;
+  }
+ },true);
+ box.addEventListener('contextmenu',e=>{
+  const card=e.target.closest('.room-entry[data-room]');if(!card)return;
+  e.preventDefault();
+  if(roomGesture)trigger();
+  else if(Date.now()>=roomSuppressUntil){roomSuppressUntil=Date.now()+700;askRemoveRoom(card.dataset.room);}
+ });
+ box.addEventListener('keydown',e=>{
+  const card=e.target.closest('.room-entry[data-room]');
+  if(card&&(e.key==='Delete'||e.key==='Backspace')){e.preventDefault();askRemoveRoom(card.dataset.room);}
+ });
+}
+
 document.addEventListener('click',e=>{
  const b=e.target.closest('[data-do]');if(b&&!b.disabled)action(b.dataset.do);
  const r=e.target.closest('[data-room]');if(r){Sound.unlock();resume(r.dataset.room);}
@@ -1177,6 +1324,25 @@ document.addEventListener('visibilitychange',async()=>{
 window.addEventListener('online',()=>screen==='game'?sync():refreshHome());
 document.addEventListener('fullscreenchange',updateFullscreen);
 window.addEventListener('resize',()=>{abortRack();if(viewReady&&screen==='game')requestAnimationFrame(()=>View.resize());});
+{
+ let resizeTimers=[];
+ const redraw=()=>{
+  resizeTimers.forEach(clearTimeout);resizeTimers=[];
+  const run=()=>{if(viewReady&&screen==='game')View.resize();};
+  requestAnimationFrame(run);
+  // Mobile browsers can report the final viewport size after rotation or fullscreen.
+  resizeTimers=[setTimeout(run,120),setTimeout(run,450)];
+ };
+ window.addEventListener('orientationchange',redraw);
+ window.addEventListener('pageshow',redraw);
+ document.addEventListener('fullscreenchange',redraw);
+ document.addEventListener('webkitfullscreenchange',redraw);
+ if(window.visualViewport){
+  visualViewport.addEventListener('resize',redraw);
+  visualViewport.addEventListener('scroll',()=>{if(viewReady&&screen==='game')View.resize();});
+ }
+ if(window.screen&&window.screen.orientation)window.screen.orientation.addEventListener('change',redraw);
+}
 let refreshing=false,updateChecking=false;
 function reloadUpdated(){
  if(refreshing)return;
