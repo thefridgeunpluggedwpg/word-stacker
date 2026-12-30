@@ -1,6 +1,6 @@
 'use strict';
 (()=>{
-const VERSION='2.1.1',CHANNEL='live';
+const VERSION='2.1.2',CHANNEL='live';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={

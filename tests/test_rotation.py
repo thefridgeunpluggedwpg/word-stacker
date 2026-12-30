@@ -4,6 +4,14 @@ from playwright.sync_api import sync_playwright
 
 # Run: python tests/test_rotation.py [URL]
 # Positive angles are clockwise on screen.
+# Fixed reference: tilted view in Word Stacker v2.1.0 (a839291), at 960x600 and 2x zoom.
+# These values do not come from the version under test.
+V210_TILTED = {
+    (1, "twist"): -27.7, (-1, "twist"): 27.6,
+    (1, "drag"): -55.7, (-1, "drag"): 55.7,
+    (1, "button"): 35.4, (-1, "button"): -35.4,
+    (1, "shift-wheel"): -21.0, (-1, "shift-wheel"): 21.0,
+}
 URL = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:18766/"
 CHROME = os.environ.get("CHROME") or shutil.which("google-chrome")
 
@@ -124,7 +132,10 @@ with sync_playwright() as p:
                     settle()
                     values[view] = round(delta(before,mark()),1)
                 print(name, "input", d, values, flush=True)
-                expected = d if name=="button" else -d
+                reference = V210_TILTED[(d,name)]
+                expected = 1 if reference>0 else -1
+                if abs(values["tilted"]-reference)>1.0:
+                    failures.append(("v2.1.0 tilted reference",name,d,values["tilted"],reference))
                 for view, value in values.items():
                     if abs(value)<=1 or value*expected<=0:
                         failures.append((name,d,view,values))
@@ -206,8 +217,47 @@ with sync_playwright() as p:
                 if change*expected<=0:
                     failures.append(("toggle",flat,name,change))
 
+        # The arrowheads are at the start of each curved path.
+        # Trace backwards along the arc to determine the direction the arrow points.
+        for side in ("left", "right"):
+            icon=pg.locator(f'[data-do=rotate-{side}]').evaluate("""el => {
+                const svg=el.querySelector('svg');
+                const use=svg.querySelector('use');
+                const symbol=document.querySelector(use.getAttribute('href'));
+                const d=symbol.querySelector('path').getAttribute('d');
+                const arc=document.createElementNS('http://www.w3.org/2000/svg','path');
+                arc.setAttribute('d','M'+d.slice(1).split(/[Mm]/)[0]);
+                svg.appendChild(arc);
+                const len=arc.getTotalLength();
+                const pts=[1,.75,.5,.25,0].map(t=>{
+                    const q=arc.getPointAtLength(len*t);return [q.x,q.y];
+                });
+                arc.remove();
+                let area=0;
+                for(let i=0;i<pts.length;i++){
+                    const a=pts[i],b=pts[(i+1)%pts.length];
+                    area+=a[0]*b[1]-b[0]*a[1];
+                }
+                return {d,direction:Math.sign(area),transform:getComputedStyle(svg).transform};
+            }""")
+            assert icon["d"] == {
+                "left": "M4 10a8 8 0 1 1 2 8M4 4v6h6",
+                "right": "M20 10a8 8 0 1 0-2 8m2-14v6h-6"
+            }[side], icon
+            assert icon["transform"]=="none",icon
+            assert icon["direction"]==(1 if side=="right" else -1),icon
+            for flat in (True,False):
+                setup(flat,2)
+                before=mark()
+                button(1 if side=="right" else -1)
+                settle()
+                change=delta(before,mark())
+                if change*icon["direction"]<=1:
+                    failures.append(("button arrow",side,flat,change))
+        print("PASS: rotate buttons follow their arrow icons.",flush=True)
+
         assert not errors,errors
         assert not failures,failures
-        print("PASS: twist, drag and buttons keep matching directions across views and transitions.",flush=True)
+        print("PASS: all views and transitions follow the v2.1.0 tilted rotation direction.",flush=True)
     finally:
         browser.close()
