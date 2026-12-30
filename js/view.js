@@ -506,7 +506,131 @@ function sync(g,pending=[],hidden=null){
   }
  }
  dirty=true;
+ if(sequence){
+  if(newGame)finishSequence(true);
+  else attachSequence();
+ }
 }
+
+
+let sequence=null;
+function restTile(a){
+ if(!a.m)return;
+ a.m.visible=true;a.m.position.copy(a.end);a.m.rotation.set(0,0,0);a.m.scale.set(1,1,1);
+}
+function attachSequence(){
+ if(!sequence)return;
+ for(const a of sequence.tiles){
+  a.m=tileGroup.children.find(m=>m.userData.id===a.id&&m.userData.r===a.r&&m.userData.c===a.c)||null;
+ }
+ updateSequence(true);
+}
+function launchPoint(origin,end){
+ const x=clamp(origin?.x??rect.left+w/2,rect.left+w*.08,rect.left+w*.92);
+ const y=clamp(origin?.y??rect.top+h*.85,rect.top+h*.06,rect.top+h*.94);
+ const p=ground(x,y,1.8);
+ if(p&&Number.isFinite(p.x)&&Math.hypot(p.x-end.x,p.z-end.z)<24)return p;
+ const yaw=cam.yaw;
+ const side=y<rect.top+h/2?-1:1;
+ return new THREE.Vector3(
+  clamp(end.x+Math.sin(yaw)*side*7,-12,12),1.8,
+  clamp(end.z+Math.cos(yaw)*side*7,-12,12));
+}
+function playSequence(cells,opts={}){
+ if(!renderer)return null;
+ if(sequence)finishSequence(true);
+ const tiles=[];
+ for(const [r,c] of cells){
+  const list=tileGroup.children.filter(m=>m.userData.r===r&&m.userData.c===c);
+  const m=list[list.length-1];if(!m)continue;
+  const end=m.position.clone();
+  tiles.push({m,id:m.userData.id,r,c,end,start:new THREE.Vector3(),landed:false,stacked:list.length>1});
+ }
+ if(!tiles.length)return null;
+ animations=[];
+ const n=tiles.length;
+ const landingTime=n<=2?.40*n+.10:Math.min(1.72,.62+n*.205);
+ const tail=opts.big?.62:.50;
+ sequence={game:lastBoardKey,tiles,start:performance.now(),slot:landingTime/n,landingTime,
+  duration:landingTime+tail,scored:false,opts,origin:opts.origin};
+ updateCamera();
+ for(const a of tiles)a.start.copy(launchPoint(opts.origin,a.end));
+ const result={landingTime,duration:sequence.duration,order:tiles.map(a=>[a.r,a.c])};
+ updateSequence();
+ return result;
+}
+function updateSequence(reattach=false){
+ const s=sequence;if(!s)return;
+ if(reduced.matches){finishSequence(false);return;}
+ const t=(performance.now()-s.start)/1000;
+ for(let i=0;i<s.tiles.length;i++){
+  const a=s.tiles[i],m=a.m;if(!m)continue;
+  const local=t-i*s.slot,flight=s.slot*.68;
+  if(local<0){m.visible=false;continue;}
+  m.visible=true;
+  if(local<flight){
+   const u=local/flight,e=u*u*(3-2*u);
+   m.position.lerpVectors(a.start,a.end,e);
+   m.position.y+=Math.sin(Math.PI*u)*2.3;
+   const dir=i%2?-1:1;
+   m.rotation.set(Math.sin(Math.PI*u)*.18,dir*(1-e)*.65,dir*Math.sin(Math.PI*u)*.16);
+   const stretch=Math.sin(Math.PI*u)*.10;
+   m.scale.set(1-stretch*.4,1+stretch,1-stretch*.4);
+  }else{
+   if(!a.landed){
+    a.landed=true;
+    s.opts.onLand?.(i,a.r,a.c,a.end.y,a.stacked);
+    if(sequence!==s)return;
+   }
+   const u=clamp((local-flight)/(s.slot-flight),0,1);
+   restTile(a);
+   if(u<.55){
+    const q=Math.sin(Math.PI*u/.55);
+    m.scale.set(1+.15*q,1-.30*q,1+.15*q);
+    m.position.y=a.end.y-.025*q;
+   }else if(u<1){
+    m.position.y=a.end.y+Math.sin(Math.PI*(u-.55)/.45)*.18;
+   }
+  }
+ }
+ if(t>=s.landingTime&&!s.scored){
+  s.scored=true;s.opts.onScore?.(false);
+  if(sequence!==s)return;
+ }
+ renderer.shadowMap.needsUpdate=true;dirty=true;
+ if(t>=s.duration)finishSequence(false);
+}
+function finishSequence(skipped=true){
+ const s=sequence;if(!s)return;
+ sequence=null;
+ for(const a of s.tiles)restTile(a);
+ if(renderer)renderer.shadowMap.needsUpdate=true;
+ dirty=true;
+ if(scene&&camera)scene.updateMatrixWorld(true);
+ s.opts.onFinish?.(skipped,!s.scored);
+}
+function frameWord(cells,immediate=false){
+ if(!renderer||!cells?.length)return;
+ const rs=cells.map(c=>c[0]),cs=cells.map(c=>c[1]);
+ const r=(Math.min(...rs)+Math.max(...rs))/2,c=(Math.min(...cs)+Math.max(...cs))/2;
+ const span=Math.max(Math.max(...rs)-Math.min(...rs),Math.max(...cs)-Math.min(...cs))+1;
+ const wide=w/h>1.15;
+ // Desktop tilted cameras are pulled back farther, so use a little more zoom there.
+ let zoom=wide?(flat?1.55:1.85):(flat?1.18:1.28);
+ if(span>=6)zoom-=wide?.25:.15;
+ target.zoom=zoom;target.x=c-7;target.z=r-7;constrain();
+ vx=vz=0;
+ if(immediate||reduced.matches)Object.assign(cam,target);
+ updateCamera();dirty=true;
+}
+function sequenceState(){
+ if(!sequence)return {active:false};
+ const s=sequence;
+ return {active:true,elapsed:(performance.now()-s.start)/1000,duration:s.duration,landingTime:s.landingTime,
+  scored:s.scored,tiles:s.tiles.map(a=>({id:a.id,r:a.r,c:a.c,landed:a.landed,visible:!!a.m?.visible,
+   position:a.m?a.m.position.toArray():null,start:a.start.toArray(),end:a.end.toArray()}))};
+}
+
 let markGeo=null,markMat=null;
 function animate(cells){
  if(!renderer||reduced.matches)return;
@@ -572,6 +696,22 @@ function ground(clientX,clientY,y=0){
 }
 function pick(clientX,clientY){
  if(!renderer)return null;
+ // Hit-test the committed board, never the temporary positions of flying tiles.
+ const saved=[];
+ if(sequence){
+  for(const a of sequence.tiles)if(a.m){
+   saved.push({a,position:a.m.position.clone(),rotation:a.m.rotation.clone(),scale:a.m.scale.clone(),visible:a.m.visible});
+   restTile(a);
+  }
+  scene.updateMatrixWorld(true);
+ }
+ try{return pickResting(clientX,clientY);}
+ finally{
+  for(const v of saved){const m=v.a.m;m.position.copy(v.position);m.rotation.copy(v.rotation);m.scale.copy(v.scale);m.visible=v.visible;}
+  if(saved.length)scene.updateMatrixWorld(true);
+ }
+}
+function pickResting(clientX,clientY){
  setRay(clientX,clientY);
  const hits=ray.intersectObjects([...ghostGroup.children,...tileGroup.children].filter(o=>o.visible),true);
  for(const hit of hits){let o=hit.object;while(o&&o.parent!==tileGroup&&o.parent!==ghostGroup)o=o.parent;if(o&&o.visible){
@@ -820,12 +960,13 @@ function loop(now){
   if(t===1){a.m.position.y=a.y;a.m.rotation.z=0;animations.splice(i,1);}
   dirty=true;
  }
+ updateSequence();
  handlers.frame?.(dt);
  if(dirty){updateCamera();renderFrame();dirty=false;}
 }
 function setActive(v){active=v;if(v){resize();dirty=true;}else{pointers.clear();gesture=null;interacting=false;}}
 function hideTile(id,hidden){for(const m of ghostGroup?.children||[])if(m.userData.id===id)m.visible=!hidden;dirty=true;}
-return {init,sync,animate,reset,rotate,setFlat,pick,dropCell,project,showHover,autoPan,setActive,resize,hideTile,focusCell,
+return {init,sync,animate,playSequence,finishSequence,frameWord,sequenceState,reset,rotate,setFlat,pick,dropCell,project,showHover,autoPan,setActive,resize,hideTile,focusCell,
  zoom:f=>zoomAt(target.zoom*f,rect.left+w/2,rect.top+h/2),
  state:()=>({...cam,target:{...target},flat}),
  snapshot:()=>{if(!renderer)return '';renderFrame();return renderer.domElement.toDataURL('image/png');},

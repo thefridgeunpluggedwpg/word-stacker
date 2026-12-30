@@ -442,3 +442,29 @@ dialog .modal-head, #modal-title{font-family:"Titan One",sans-serif;font-weight:
 .mini-logo img{height:48px}
 .player{border:3px solid #0b2570;border-radius:8px;box-shadow:0 3px 0 #06143f}
 .actions .play:disabled,.play:disabled{background:linear-gradient(#c9b27a,#a88d52);border-color:#6e5a30;color:#fff8e6;box-shadow:0 4px 0 #6e5a30}
+
+
+/* v2.2.0: played-word feedback */
+#play-fx{position:fixed;inset:0;pointer-events:none;z-index:115;overflow:hidden}
+.landing-puff{position:absolute;width:9px;height:9px;border-radius:50%;box-shadow:0 1px 3px #06143f66;will-change:transform,opacity}
+.landing-puff.sparkle{width:8px;height:8px;border-radius:1px;clip-path:polygon(50% 0,63% 36%,100% 50%,63% 64%,50% 100%,36% 64%,0 50%,36% 36%)}
+.score-pop{position:absolute;transform:translate(-50%,-50%);display:grid;justify-items:center;gap:1px;min-width:112px;max-width:calc(100vw - 24px);padding:7px 18px 9px;background:linear-gradient(#fff9df,#fff0b8);color:#0b2570;border:3px solid #0b2570;border-radius:7px;box-shadow:0 5px 0 #0b2570,0 9px 16px #06143f55;font-family:"Titan One",sans-serif;animation:score-pop .32s cubic-bezier(.2,1.5,.4,1) both;white-space:nowrap}
+.score-pop>span{max-width:75vw;overflow:hidden;text-overflow:ellipsis;font:700 13px/1.2 "Zilla Slab",serif;letter-spacing:.08em}
+.score-pop>b{font-size:38px;line-height:1.05;color:#e8202f;-webkit-text-stroke:.5px #fff4cf}
+.score-pop>small{font:700 13px/1.1 "Zilla Slab",serif;text-transform:uppercase;letter-spacing:.06em}
+.score-pop.big{background:linear-gradient(#ffe66b,#ffc21a);border-color:#e8202f;box-shadow:0 6px 0 #0b2570,0 0 0 4px #fff4cf,0 12px 25px #06143f77;min-width:160px;padding:10px 25px 12px;animation:score-big .48s cubic-bezier(.2,1.4,.4,1) both}
+.score-pop.big>b{font-size:54px;color:#0b2570}
+.score-pop.leaving{opacity:0;transition:opacity .18s}
+.score-pop.still{animation:none;transition:none}
+@keyframes score-pop{0%{opacity:0;transform:translate(-50%,-35%) scale(.55) rotate(-5deg)}70%{opacity:1;transform:translate(-50%,-50%) scale(1.12) rotate(1deg)}100%{opacity:1;transform:translate(-50%,-50%) scale(1)}}
+@keyframes score-big{0%{opacity:0;transform:translate(-50%,-30%) scale(.4) rotate(-10deg)}55%{opacity:1;transform:translate(-50%,-50%) scale(1.2) rotate(3deg)}100%{opacity:1;transform:translate(-50%,-50%) scale(1) rotate(-2deg)}}
+#skip-play{position:absolute;z-index:12;left:50%;bottom:calc(12px + env(safe-area-inset-bottom));transform:translateX(-50%);min-height:40px;padding:7px 15px;border:2px solid #fff4cf;border-radius:6px;background:#0b2570;color:#fff4cf;box-shadow:0 3px 0 #06143f;font:700 14px/1.2 "Zilla Slab",serif;cursor:pointer;white-space:nowrap}
+#skip-play:focus-visible{outline:3px solid #ffc21a;outline-offset:2px}
+.thinking-dots{display:inline-flex;align-items:center;gap:3px;flex:none;margin-right:-8px}
+.thinking-dots i{width:4px;height:4px;border-radius:50%;background:#e8202f;animation:thinking-dot .9s ease-in-out infinite}
+.thinking-dots i:nth-child(2){animation-delay:.15s}.thinking-dots i:nth-child(3){animation-delay:.3s}
+@keyframes thinking-dot{0%,70%,100%{opacity:.3;transform:translateY(0)}35%{opacity:1;transform:translateY(-2px)}}
+@media(prefers-reduced-motion:reduce){.score-pop,.score-pop.big,.score-pop.leaving,.thinking-dots i{animation:none;transition:none}.landing-puff{display:none}}
+
+.player.thinking{position:relative;box-shadow:0 0 0 2px #ffc21a,0 3px 0 #06143f}
+.player.thinking .thinking-dots{position:absolute;right:5px;top:-5px;margin:0;padding:2px 4px;border-radius:3px;background:#fff4cf;border:1px solid #0b2570;z-index:2;pointer-events:none}
