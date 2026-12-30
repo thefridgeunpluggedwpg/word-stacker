@@ -6,8 +6,8 @@
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#dfe7df",
-  "theme_color": "#174f70",
+  "background_color": "#0b2570",
+  "theme_color": "#0b2570",
   "lang": "en",
   "categories": [
     "games"

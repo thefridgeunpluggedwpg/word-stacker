@@ -1,6 +1,6 @@
 'use strict';
 (()=>{
-const VERSION='2.0.0',CHANNEL='live';
+const VERSION='2.1.0',CHANNEL='live';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={
@@ -725,7 +725,7 @@ async function boot(){
  $$('.version').forEach(e=>e.textContent=versionText());
  $$('.toolset').forEach(el=>el.innerHTML='<button class="icon" data-do="mute" aria-label="Mute sound"></button><button class="icon" data-do="fullscreen" aria-label="Full screen"></button>');
  updateFullscreen();Sound.apply();
- try{await Promise.race([Promise.all([document.fonts.load('700 20px "Zilla Slab"'),document.fonts.load('16px Onest')]),new Promise(r=>setTimeout(r,1500))]);}catch{}
+ try{await Promise.race([Promise.all([document.fonts.load('700 20px "Zilla Slab"'),document.fonts.load('400 40px "Titan One"'),document.fonts.load('16px Onest')]),new Promise(r=>setTimeout(r,1500))]);}catch{}
  initView();renderHome();
  try{
   const r=await fetch('./assets/data/dictionary.txt');if(!r.ok)throw Error('Dictionary unavailable');
