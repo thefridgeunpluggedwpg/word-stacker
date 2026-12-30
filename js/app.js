@@ -1,13 +1,13 @@
 'use strict';
 (()=>{
-const VERSION='2.1.2',CHANNEL='live';
+const VERSION='2.1.3',CHANNEL='live';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={
  get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch{return d;}},
  set(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch{toast('This device could not save the game. Free some browser storage.');}}
 };
-let opts=Object.assign({music:45,sfx:75,muted:false,vibrate:true,flat:false},store.get('ws2-options',{}));
+let opts=Object.assign({music:45,sfx:75,muted:false,vibrate:true,flat:false,reverseTwist:false},store.get('ws2-options',{}));
 let local=store.get('ws2-local',null),rooms=store.get('ws2-rooms',[]);
 let G=null,session=null,pending=[],selected=null,busy=false,handoff=false,dictReady=false,screen='home';
 let cursor={r:7,c:7},drag=null,syncing=false,syncError=false,modalKind='',installEvent=null,swReg=null;
@@ -478,11 +478,13 @@ function options(){
  '<label class="check"><input type="checkbox" id="opt-mute" '+(opts.muted?'checked':'')+'> Mute all sound</label>'+
  '<label class="check"><input type="checkbox" id="opt-vibrate" '+(opts.vibrate?'checked':'')+'> Vibration</label>'+
  '<label class="check"><input type="checkbox" id="opt-flat" '+(opts.flat?'checked':'')+'> Keep the board in flat view</label>'+
+ '<label class="check"><input type="checkbox" id="opt-reverse-twist" '+(opts.reverseTwist===true?'checked':'')+'> Reverse twist</label>'+
  '<div class="stack modal-gap"><button class="secondary" data-do="install">Install on this device</button></div><p class="fine">'+versionText()+'</p>','options');
  for(const k of ['music','sfx'])$('#opt-'+k).oninput=e=>{opts[k]=+e.target.value;$('#'+k+'-out').textContent=opts[k];saveOpts();if(screen==='game'&&!document.hidden)Sound.start();};
  $('#opt-sfx').onchange=()=>Sound.play('pick');
  $('#opt-mute').onchange=e=>{opts.muted=e.target.checked;saveOpts();};
  $('#opt-vibrate').onchange=e=>{opts.vibrate=e.target.checked;saveOpts();};
+ $('#opt-reverse-twist').onchange=e=>{opts.reverseTwist=e.target.checked;saveOpts();};
  $('#opt-flat').onchange=e=>{opts.flat=e.target.checked;if(viewReady)View.setFlat(opts.flat);saveOpts();if(G)render();};
 }
 function menu(){
@@ -608,6 +610,7 @@ $('#rack').addEventListener('click',e=>{
 function initView(){
  try{
  View.init($('#stage'),{
+  reverseTwist:()=>opts.reverseTwist===true,
   canDrag:()=>canAct(),wantsHover:()=>canAct()&&selected!==null,
   height:(r,c)=>G?G.board[r][c].length+(pending.some(p=>p.id!==drag?.id&&p.r===r&&p.c===c)?1:0):0,
   dragStart:(hit,e)=>beginDrag(hit.id,e.clientX,e.clientY,true,e.pointerType!=='mouse'),

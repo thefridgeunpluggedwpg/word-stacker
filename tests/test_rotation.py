@@ -4,14 +4,11 @@ from playwright.sync_api import sync_playwright
 
 # Run: python tests/test_rotation.py [URL]
 # Positive angles are clockwise on screen.
-# Fixed reference: tilted view in Word Stacker v2.1.0 (a839291), at 960x600 and 2x zoom.
-# These values do not come from the version under test.
-V210_TILTED = {
-    (1, "twist"): -27.7, (-1, "twist"): 27.6,
-    (1, "drag"): -55.7, (-1, "drag"): 55.7,
-    (1, "button"): 35.4, (-1, "button"): -35.4,
-    (1, "shift-wheel"): -21.0, (-1, "shift-wheel"): 21.0,
-}
+# Desired directions, positive clockwise on screen:
+# - twist: the board follows the two fingers;
+# - right-drag: unchanged, the near edge follows the pointer to the right;
+# - buttons: follow their arrows.
+DIRECTIONS = {"twist":1, "drag":-1, "button":1, "shift-wheel":-1}
 URL = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:18766/"
 CHROME = os.environ.get("CHROME") or shutil.which("google-chrome")
 
@@ -55,7 +52,7 @@ with sync_playwright() as p:
         args=["--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader","--no-sandbox"])
     try:
         ctx = browser.new_context(viewport={"width":960,"height":600}, service_workers="block", reduced_motion="reduce")
-        ctx.add_init_script("localStorage.setItem('ws2-options',JSON.stringify({muted:true}))")
+        ctx.add_init_script("if(!localStorage.getItem('ws2-options'))localStorage.setItem('ws2-options',JSON.stringify({muted:true}))")
         ctx.add_init_script(CLOCK)
         pg = ctx.new_page()
         errors = []
@@ -132,10 +129,7 @@ with sync_playwright() as p:
                     settle()
                     values[view] = round(delta(before,mark()),1)
                 print(name, "input", d, values, flush=True)
-                reference = V210_TILTED[(d,name)]
-                expected = 1 if reference>0 else -1
-                if abs(values["tilted"]-reference)>1.0:
-                    failures.append(("v2.1.0 tilted reference",name,d,values["tilted"],reference))
+                expected = DIRECTIONS[name]*d
                 for view, value in values.items():
                     if abs(value)<=1 or value*expected<=0:
                         failures.append((name,d,view,values))
@@ -172,12 +166,12 @@ with sync_playwright() as p:
                 dy=x["yaw"]-prev_yaw
                 # Moving one finger changes both zoom and angle; individual
                 # finger updates may move partially, but must not reverse.
-                if dy>1e-5:
+                if dy< -1e-5:
                     failures.append(("pinch + twist",start,end,i,change,dy,x["zoom"]))
-                if dy< -1e-5: moved+=1
+                if dy>1e-5: moved+=1
                 prev_angle,prev_yaw=x["angle"],x["yaw"]
-            assert moved>0 and delta(initial_mark,mark())< -10
-            assert abs((state()["yaw"]-initial_yaw)+.4)<.01, state()
+            assert moved>0 and delta(initial_mark,mark())> 10
+            assert abs((state()["yaw"]-initial_yaw)-.4)<.01, state()
             assert min(zooms)<1.12 and max(zooms)>1.9, zooms
             print("continuous pinch + twist",start,"->",end,flush=True)
 
@@ -187,7 +181,7 @@ with sync_playwright() as p:
         for name in ("twist","drag","button"):
             for start,end in ((1,2.8),(2.8,1)):
                 samples=[]
-                expected=1 if name=="button" else -1
+                expected=DIRECTIONS[name]
                 for frames in (1,2,5):
                     setup(False,start)
                     pg.evaluate("f=>View.zoom(f)",end/start)
@@ -213,7 +207,7 @@ with sync_playwright() as p:
                 actions[name](1)
                 pg.evaluate("testClock.step(16,3)")
                 change=delta(before,mark())
-                expected=1 if name=="button" else -1
+                expected=DIRECTIONS[name]
                 if change*expected<=0:
                     failures.append(("toggle",flat,name,change))
 
@@ -256,8 +250,81 @@ with sync_playwright() as p:
                     failures.append(("button arrow",side,flat,change))
         print("PASS: rotate buttons follow their arrow icons.",flush=True)
 
+        def near_x():
+            return pg.evaluate("() => View.project(10,7).x-View.project(7,7).x")
+
+        def option_toggle(enabled):
+            pg.locator('[data-do=options]').first.evaluate("el=>el.click()")
+            toggle=pg.locator("#opt-reverse-twist")
+            toggle.set_checked(enabled)
+            pg.locator('#modal [data-do=close]').click()
+
+        pg.locator('[data-do=options]').first.evaluate("el=>el.click()")
+        assert not pg.locator("#opt-reverse-twist").is_checked(), "Reverse twist must default to off"
+        pg.locator('#modal [data-do=close]').click()
+
+        def check_settings(reversed_twist):
+            for flat in (True,False):
+                # Check yaw, which gives the exact amount as well as direction.
+                setup(flat,2)
+                before=mark()
+                twist(1)
+                settle()
+                change=delta(before,mark())
+                assert change*(-1 if reversed_twist else 1)>1,(flat,reversed_twist,change)
+                assert abs(state()["yaw"]-(-.4 if reversed_twist else .4))<.01,state()
+
+                setup(flat,2)
+                before_near=near_x()
+                drag(1)
+                settle()
+                assert near_x()>before_near+1,(flat,"right drag near edge")
+                assert abs(state()["yaw"]+96*.009)<.001,state()
+
+                for d in (1,-1):
+                    setup(flat,2)
+                    button(d)
+                    settle()
+                    assert abs(state()["yaw"]-d*math.pi/6)<.001,state()
+
+                # One-finger touch drag still pans the board with the finger.
+                setup(flat,2)
+                before_pos=pg.evaluate("View.project(7,7)")
+                pt=before_pos
+                cdp.send("Input.dispatchTouchEvent",{"type":"touchStart","touchPoints":[{"x":pt["x"],"y":pt["y"],"id":1}]})
+                for k in range(1,5):
+                    cdp.send("Input.dispatchTouchEvent",{"type":"touchMove","touchPoints":[{"x":pt["x"]+k*8,"y":pt["y"],"id":1}]})
+                    pg.wait_for_timeout(30)
+                cdp.send("Input.dispatchTouchEvent",{"type":"touchEnd","touchPoints":[]})
+                settle()
+                after_pos=pg.evaluate("View.project(7,7)")
+                assert after_pos["x"]>before_pos["x"]+1,(flat,before_pos,after_pos)
+                assert abs(state()["yaw"])<.001,state()
+
+        check_settings(False)
+        option_toggle(True)
+        assert pg.evaluate("JSON.parse(localStorage.getItem('ws2-options')).reverseTwist") is True
+
+        pg.reload()
+        pg.wait_for_function('document.documentElement.dataset.ready==="true"')
+        pg.locator('[data-do=options]').first.evaluate("el=>el.click()")
+        assert pg.locator("#opt-reverse-twist").is_checked(), "Reverse twist did not persist"
+        pg.locator('#modal [data-do=close]').click()
+        if not pg.locator("#board-canvas").is_visible():
+            pg.click('#continue')
+        pg.wait_for_timeout(300)
+        pg.evaluate("() => {testClock.pause();window.motionImmediate=true;}")
+        if pg.locator('[data-do=ready]').is_visible():
+            pg.locator('[data-do=ready]').click()
+        check_settings(True)
+
+        option_toggle(False)
+        assert pg.evaluate("JSON.parse(localStorage.getItem('ws2-options')).reverseTwist") is False
+        check_settings(False)
+        print("PASS: Reverse twist defaults off, persists after reload, and leaves drag and buttons unchanged.",flush=True)
+
         assert not errors,errors
         assert not failures,failures
-        print("PASS: all views and transitions follow the v2.1.0 tilted rotation direction.",flush=True)
+        print("PASS: twist follows the fingers; drag and rotate buttons keep their previous directions.",flush=True)
     finally:
         browser.close()

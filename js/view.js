@@ -697,7 +697,8 @@ function bind(){
       if(after){cam.x+=anchor.x-after.x;cam.z+=anchor.z-after.z;}
     }
     const da=normalizeAngle(p.a-q.a);
-    cam.yaw-=da;target.yaw=cam.yaw;
+    // A clockwise twist turns the board clockwise, unless Reverse twist is enabled.
+    cam.yaw+=(handlers.reverseTwist?.()?-1:1)*da;target.yaw=cam.yaw;
     if(cam.zoom>1.01&&cam.zoom<=MAX)constrain(cam);
     else if(cam.zoom<=1.01){cam.x*=.85;cam.z*=.85;}
     Object.assign(target,{x:cam.x,z:cam.z});
