@@ -1,6 +1,6 @@
 'use strict';
 (()=>{
-const VERSION='2.5.0',CHANNEL='live';
+const VERSION='2.5.1',CHANNEL='live';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={
@@ -149,7 +149,29 @@ function restoreDraftMessage(before,after){
  if(count>0)toast(count===1?'An unplayed tile returned to your rack.':count+' unplayed tiles returned to your rack.');
 }
 
+// Each window reads saved games once. Merge rooms that another window created,
+// for example when an invitation opens in a separate tab.
+let knownRoomCodes=new Set(rooms.map(r=>r.code));
+function mergeOtherWindowRooms(){
+ try{
+  const stored=JSON.parse(localStorage.getItem('ws2-rooms')||'[]');
+  if(!Array.isArray(stored))return false;
+  let changed=false;
+  for(const other of stored){
+   if(!other||!other.code||!other.game)continue;
+   const mine=rooms.find(r=>r.code===other.code);
+   if(!mine){
+    if(!knownRoomCodes.has(other.code)){rooms.unshift(other);knownRoomCodes.add(other.code);changed=true;}
+   }else if(mine.game&&mine.game.id===other.game.id&&!(session?.kind==='online'&&session.code===mine.code)&&
+            typeof Net!=='undefined'&&Net.newer&&Net.newer(mine.game,other.game)===other.game&&other.game!==mine.game){
+    mine.game=other.game;changed=true;
+   }
+  }
+  return changed;
+ }catch{return false;}
+}
 function save(){
+ mergeOtherWindowRooms();
  if(G&&session)applyRackOrders();
  if(!G||!session){store.set('ws2-active',null);return;}
  const draft=pending.map(p=>({id:p.id,r:p.r,c:p.c,l:p.l,under:(E.top(G,p.r,p.c)?.id??null)}));
@@ -158,7 +180,16 @@ function save(){
   let r=rooms.find(x=>x.code===session.code);
   if(!r){r={code:session.code};rooms.unshift(r);}
   Object.assign(r,{game:G,draft,index:session.index,token:session.token});
-  rooms=rooms.slice(0,12);store.set('ws2-rooms',rooms);
+  if(rooms.length>12){
+  const keep=rooms.slice(0,12);
+  const prev=G?.previousRoom&&rooms.find(x=>x.code===G.previousRoom);
+  if(prev&&!keep.includes(prev)){
+   let drop=keep.length-1;
+   keep[drop]=prev;
+  }
+  rooms=keep;
+ }
+ rooms=rooms.slice(0,12);for(const x of rooms)knownRoomCodes.add(x.code);store.set('ws2-rooms',rooms);
  }
  store.set('ws2-active',{kind:session.kind,code:session.code});
  checkTurnAlerts();
@@ -219,8 +250,9 @@ function home(){
  save();cancelDrag();generation++;clearTimeout(aiTimer);Net.closeLive();closeModal();
  G=null;session=null;pending=[];selected=null;busy=false;syncing=false;
  store.set('ws2-active',null);setScreen('home');renderHome();
- if(location.search)history.replaceState(null,'',location.pathname);
+ clearInviteUrlSafe();
 }
+function clearInviteUrlSafe(){try{if(location.search||location.hash)history.replaceState(null,'',location.pathname);}catch{}}
 let roomGesture=null,roomRenderPending=false,roomSuppressUntil=0;
 function roomTime(g){
  const last=[...(g.history||[])].reverse().find(h=>Number.isFinite(h.at));
@@ -270,7 +302,7 @@ function renderHome(){
  if(rooms.some(r=>!r.game.ended)&&!alertsEnabled())html+=alertControlsHTML();
  if(rooms.length){
   const sorted=rooms.slice().sort((a,b)=>(b.game.updated||0)-(a.game.updated||0));
-  html+='<div class="room-list">'+sorted.map(r=>{
+  html+='<div class="room-list">'+inviteHTML()+sorted.map(r=>{
    const g=r.game,o=g.players[1-r.index]||{},mine=!g.ended&&!g.waiting&&g.turn===r.index;
    const state=g.ended?'finished':g.waiting?'waiting':mine?'mine':'theirs';
    const status=g.ended?'Finished':g.waiting?'Waiting':mine?'Your turn':'Their turn';
@@ -283,7 +315,7 @@ function renderHome(){
       '<span class="room-score"><span>You</span><b>'+esc(g.players[r.index]?.score??0)+'</b><i aria-hidden="true">:</i><b>'+esc(o.score??0)+'</b><span>'+(g.waiting?'Friend':'Them')+'</span></span>'+
     '</span>'+
     '<span class="room-bottom"><span class="room-time">'+esc(roomTime(g))+'</span><span class="room-go">'+(g.ended?'View result':'Continue')+' <span aria-hidden="true">›</span></span></span>'+
-    '</button></div>';
+    '</button>'+(g.ended?cardRematchHTML(r):'')+'</div>';
   }).join('')+'</div><p class="room-help" id="room-help">Swipe a card or press and hold it to remove the game from this list.</p>';
  }else{
   html+='<div class="room-empty"><span class="room-empty-tiles" aria-hidden="true"><i>P</i><i>L</i><i>A</i><i>Y</i></span>'+
@@ -354,6 +386,7 @@ function render(cells=null){
  }
  $('#game').classList.toggle('finished',!!G.ended);
  $('#finished-bar').hidden=!G.ended;
+ if($('#finished-rematch'))$('#finished-rematch').hidden=!G.ended||session?.kind!=='online';
  if(G.ended){handoff=false;$('#handoff').hidden=true;}
  const acting=canAct();
  $('#recall').disabled=!acting||!pending.length;$('#swap').disabled=!acting||G.bag.length<7;$('#pass').disabled=!acting;
@@ -871,6 +904,7 @@ function scheduleAI(){
 function mergeGuest(g,guest){
  if(!g||!g.waiting||!guest)return g;
  const n=E.clone(g);n.waiting=false;n.players[1].name=String(guest.name||'Friend').slice(0,20);n.players[1].token=guest.token;
+ if(guest.pid)n.players[1].pid=String(guest.pid).slice(0,64);
  n.rev=Math.max(n.rev,1);n.writeId='joined-'+guest.token;
  return n;
 }
@@ -950,10 +984,17 @@ function chosenBoard(){
  const mode=$('input[name="setup-board"]:checked')?.value||'pinwheel';
  store.set('ws2-board',mode);return mode;
 }
+function opponentField(){
+ const list=knownOpponents();
+ if(!list.length)return '';
+ return '<label class="field"><span>Invite</span><select id="setup-opponent"><option value="'+esc(list[0].code)+'">'+esc(roomName(list[0]))+' (previous opponent)</option>'+
+ list.slice(1).map(r=>'<option value="'+esc(r.code)+'">'+esc(roomName(r))+' (previous opponent)</option>').join('')+
+ '<option value="">Someone else — send an invite link</option></select></label>';
+}
 function onlineModal(invite=''){
  openModal('Play on two phones',
  '<label class="field"><span>Your name</span><input id="online-name" maxlength="20" autocomplete="given-name" placeholder="Enter your name" value="'+esc(store.get('ws2-name',''))+'"></label>'+
- '<div class="online-grid"><section class="online-part"><h3>Start a game</h3>'+modeField('blitz')+boardField()+'<button class="primary wide" id="create-room">Create room</button></section>'+
+ '<div class="online-grid"><section class="online-part"><h3>Start a game</h3>'+opponentField()+modeField('blitz')+boardField()+'<button class="primary wide" id="create-room">Create room</button></section>'+
  '<section class="online-part"><h3>Join a friend</h3><label class="field"><span>Room code</span><input id="join-code" class="code-input" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC234" value="'+esc(invite)+'"></label><button class="secondary wide" id="join-room">Join room</button></section></div>'+
  '<p id="online-status" class="form-status" role="status"></p>'+alertControlsHTML()+'<p class="fine">Both players use the same room code. You can close the app and take your next turn hours later.</p>','online');
  $('#create-room').onclick=createRoom;$('#join-room').onclick=joinRoom;
@@ -962,37 +1003,39 @@ function playerName(){const n=$('#online-name').value.trim()||'Player';store.set
 function lockOnline(on,msg=''){$$('#modal input,#modal select,#create-room,#join-room').forEach(e=>e.disabled=on);const s=$('#online-status');if(s)s.textContent=msg;}
 let onlineWorking=false;
 async function createRoom(){
- if(onlineWorking)return;
+ if(onlineWorking||rematchWorking)return;
  if(!dictReady)return toast('The dictionary is still loading.');
  const name=playerName(),mode=$('#setup-mode').value,boardMode=chosenBoard(),token=randomId();
+ const opponent=$('#setup-opponent')?.value||'';
+ if(opponent&&knownOpponentRoom(rooms.find(r=>r.code===opponent))){
+  return startOnlineRematch(opponent,{kind:'new',name,mode,boardMode});
+ }
  onlineWorking=true;lockOnline(true,'Creating your room…');
  try{
-  const abc='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let code='';
-  for(let i=0;i<5;i++){code=Array.from(crypto.getRandomValues(new Uint8Array(6)),b=>abc[b%32]).join('');if(!await Net.exists(code))break;if(i===4)throw Error('Could not create a room. Try again.');}
-  const g=await Net.save(code,E.create({type:'online',mode,boardMode,waiting:true,players:[{name,token},{name:'Friend'}]}));
-  openGame(g,{kind:'online',code,index:0,token});showRoom();
+  const code=await newRoomCode();
+  const game=E.create({type:'online',mode,boardMode,waiting:true,players:[{name,token},{name:'Friend'}]});
+  game.players[0].pid=myPlayerId();
+  const g=await Net.save(code,game);
+  if(G&&session)save();
+  openGame(g,{kind:'online',code,index:0,token});clearInviteUrl();showRoom();refreshInviteWatch();
  }catch(e){lockOnline(false,e.message);}finally{onlineWorking=false;}
 }
 async function joinRoom(){
  if(onlineWorking)return;
  if(!dictReady)return toast('The dictionary is still loading.');
- const code=normalizeCode($('#join-code').value);
+ const input=$('#join-code').value;
+ const code=normalizeCode(input);
  if(code.length!==6){$('#online-status').textContent='Enter the six-character room code.';return;}
- if(rooms.some(r=>r.code===code))return resume(code);
- const name=playerName();onlineWorking=true;lockOnline(true,'Joining room '+code+'…');
- try{
-  let g=await Net.load(code);
-  if(!g)throw Error('No room found with that code. Check the letters and try again.');
-  if(!g.waiting||await Net.guest(code))throw Error('This room already has two players. Open it on the device you used to join.');
-  const token=randomId();await Net.claim(code,{name,token});
-  const guest=await Net.guest(code);
-  if(!guest||guest.token!==token)throw Error('Another player joined this room first.');
-  g=mergeGuest(await Net.load(code)||g,guest);
-  // Keep a local copy before publishing, so reopening can recover membership.
-  openGame(g,{kind:'online',code,index:1,token});
-  if(location.search)history.replaceState(null,'',location.pathname);
-  try{const saved=await Net.save(code,g);if(G?.id===g.id&&G.rev===saved.rev){G=saved;save();}pingPushTurn(code,1,'join',g.players?.[1]?.name);}catch{toast('You joined the room. The connection will retry when you continue.');}
- }catch(e){lockOnline(false,e.message);}finally{onlineWorking=false;}
+ if(rooms.some(r=>r.code===code)){clearInviteUrl();return resume(code);}
+ const name=playerName();
+ return joinCode(code,name,{dedicated:false});
+}
+function cardRematchHTML(r){
+ const incoming=visibleInvites().find(i=>i.fromCode===r.code||sameOpponent(r,rooms.find(x=>x.code===i.fromCode)));
+ if(incoming)return '<button type="button" class="primary card-rematch" data-join-invite="'+esc(incoming.code)+'">Join '+esc(incoming.name)+'’s new game</button>';
+ const next=r.nextCode&&rooms.find(x=>x.code===r.nextCode);
+ if(next?.game&&!next.game.ended)return '<button type="button" class="primary card-rematch" data-rematch-room="'+esc(r.code)+'">Open rematch'+(knownOpponentRoom(r)?' with '+esc(roomName(r)):'')+'</button>';
+ return '<button type="button" class="primary card-rematch" data-rematch-room="'+esc(r.code)+'">'+(knownOpponentRoom(r)?'Rematch with '+esc(roomName(r)):'New game')+'</button>';
 }
 function resume(code){
  const r=rooms.find(x=>x.code===code);if(r)openGame(r.game,{kind:'online',code,index:r.index,token:r.token},r.draft||[],true);
@@ -1001,7 +1044,8 @@ function showRoom(){
  if(session?.kind!=='online')return;
  const code=session.code,url=location.origin+location.pathname+'?room='+code;
  openModal('Your game room','<p class="room-board"><b>'+(G.boardMode==='random'?'Random board':'Standard board')+'</b> · Both players should use the latest version of Word Stacker.</p>'+
- '<div class="room-code">'+esc(code)+'</div><p>'+(G.waiting?'Your friend can enter this code under <b>Play on two phones</b>.':'You are playing with <b>'+esc(G.players[1-session.index].name)+'</b>.')+'</p>'+
+ '<div class="room-code">'+esc(code)+'</div><p id="invite-delivery" class="invite-delivery" role="status">'+esc(G.waiting?deliveryText(code):'')+'</p>'+
+ '<p>'+(G.waiting?'Your friend can enter this code under <b>Play on two phones</b>.':'You are playing with <b>'+esc(G.players[1-session.index].name)+'</b>.')+'</p>'+
  alertControlsHTML()+
  '<div class="stack"><button class="primary" id="share-invite">Share invitation</button><button class="secondary" id="copy-code">Copy room code</button><button class="secondary" data-do="close">Back to board</button></div>'+
  '<p class="fine">Return to this game by reopening the app on the same device.</p>','room');
@@ -1060,7 +1104,7 @@ window.WS=null;
 
 function openModal(title,html,kind=''){
  const finished=typeof screen!=='undefined'&&screen==='game'&&!!G?.ended;
- if(finished&&!['result','menu'].includes(kind)){
+ if(finished&&!['result','menu','join','starting','start-error'].includes(kind)){
   html+='<div class="finished-modal-exit"><button class="primary exit-main" data-do="home">Exit to menu</button></div>';
  }
  const d=$('#modal');modalKind=kind;d.dataset.kind=kind;$('#modal-title').textContent=title;$('#modal-body').innerHTML=html;
@@ -1099,8 +1143,21 @@ function showResult(){
  openModal(G.winners.length>1?'It’s a tie':G.players[G.winners[0]].name+' wins!',
  '<div class="end-screen"><div class="end-summary"><p class="end-label">Final scores</p><ol class="results">'+sorted.map(p=>'<li class="'+(G.winners.includes(p.i)?'end-winner':'')+'"><span>'+esc(p.name)+(G.winners.includes(p.i)?' <em>★</em>':'')+'</span><b>'+p.score+'</b></li>').join('')+'</ol>'+
  (best?'<p class="end-best">Best turn: <b>'+esc(best.words.map(w=>w.word).join(', '))+'</b> by '+esc(G.players[best.player].name)+', '+best.score+' points.</p>':'')+
- '</div><div class="end-actions"><button class="primary exit-main" data-do="home">Exit to menu</button>'+
- '<div class="end-secondary"><button class="secondary" data-do="rematch">Rematch</button><button class="secondary" data-do="share-score">Share score</button><button class="secondary end-view" data-do="close">View board</button></div></div></div>','result');
+ '</div>'+(session?.kind==='online'?
+ '<div class="end-actions online-end-actions">'+onlineResultRematch()+
+ '<div class="online-end-row"><button class="exit-main" data-do="home">Exit to menu</button></div>'+
+ '<div class="end-secondary"><button class="secondary" data-do="share-score">Share score</button><button class="secondary end-view" data-do="close">View board</button></div></div>':
+ '<div class="end-actions"><button class="primary exit-main" data-do="home">Exit to menu</button>'+
+ '<div class="end-secondary"><button class="secondary" data-do="rematch">Rematch</button><button class="secondary" data-do="share-score">Share score</button><button class="secondary end-view" data-do="close">View board</button></div></div>')+'</div>','result');
+}
+function onlineResultRematch(){
+ const r=rooms.find(x=>x.code===session?.code);
+ if(!r)return '';
+ const incoming=visibleInvites().find(i=>i.fromCode===r.code||sameOpponent(r,rooms.find(x=>x.code===i.fromCode)));
+ if(incoming)return '<button type="button" class="primary rematch-main" data-join-invite="'+esc(incoming.code)+'">Join '+esc(incoming.name)+'’s new game</button>';
+ const next=r.nextCode&&rooms.find(x=>x.code===r.nextCode);
+ if(next?.game&&!next.game.ended)return '<button type="button" class="primary rematch-main" data-rematch-room="'+esc(r.code)+'">Open rematch</button>';
+ return '<button type="button" class="primary rematch-main" data-do="rematch">'+(knownOpponentRoom(r)?'Rematch with '+esc(roomName(r)):'New game')+'</button>';
 }
 function confirmBox(title,text,label,cb){
  openModal(title,'<p>'+text+'</p><div class="stack"><button class="primary" id="confirm-action">'+label+'</button><button class="secondary" data-do="close">Cancel</button></div>','confirm');
@@ -1177,7 +1234,7 @@ function options(){
 function menu(){
  const ended=!!G?.ended;
  if(ended){
-  openModal('Game menu','<div class="stack finished-menu"><button class="primary exit-main" data-do="home">Exit to menu</button>'+
+  openModal('Game menu','<div class="stack finished-menu">'+(session.kind==='online'?onlineResultRematch():'')+'<button class="primary exit-main" data-do="home">Exit to menu</button>'+
   '<button class="secondary" data-do="result">Final scores</button><button class="secondary" data-do="close">View board</button>'+
   (session.kind==='online'?'<button class="secondary" data-do="room">Room '+esc(session.code)+'</button>':'')+
   '<button class="secondary" data-do="history">Score history</button><button class="secondary" data-do="last">Show last move</button>'+
@@ -1383,8 +1440,9 @@ async function action(a){
  }
  case 'share-score':return share('Word Stacker — '+G.players.map(p=>p.name+': '+p.score).join(' · '),location.origin+location.pathname);
  case 'rematch':{
-  const old=G;closeModal();
-  if(old.type==='online'){store.set('ws2-name',old.players[session.index].name);store.set('ws2-board',old.boardMode||'pinwheel');home();onlineModal();createRoom();return;}
+  const old=G;
+  if(old.type==='online')return startOnlineRematch(session.code);
+  closeModal();
   const players=old.players.map(p=>({name:p.name,ai:p.ai}));if(players.length>1)players.push(players.shift());
   local=null;return openGame(E.create({type:old.type,mode:old.mode,boardMode:old.boardMode||'pinwheel',difficulty:old.difficulty,players}),{kind:'local'});
  }
@@ -1626,6 +1684,7 @@ function refreshAlertSubscriptions(){
  if(!alertsReady||typeof Net.watchRooms!=='function')return;
  const codes=rooms.filter(r=>r.game&&!r.game.ended).map(r=>r.code);
  Net.watchRooms(codes,receiveAlertUpdate);
+ refreshInviteWatch();pollInvites();
 }
 async function receiveAlertUpdate(code,s,guest){
  const r=rooms.find(x=>x.code===code);
@@ -1719,9 +1778,9 @@ document.addEventListener('click',async e=>{
  rerenderAlertControls();
 });
 function openAlertGame(code){
- if(!alertsReady)return;
+ if(!alertsReady){setTimeout(()=>openAlertGame(code),300);return;}
  const r=rooms.find(x=>x.code===code);
- if(!r)return;
+ if(!r){if(validRoomCode(code))acceptInvite(code);return;}
  closeTurnNotification(code);
  if(screen==='game'&&session?.kind==='online'&&session.code===code){
   closeModal();sync();checkTurnAlerts();return;
@@ -1785,26 +1844,27 @@ async function currentPushSubscription(create){
  if(!sub&&create)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64urlBytes(PUSH_KEY)});
  return sub;
 }
-async function registerPushRooms(){
- if(!pushSupported()||!alertsEnabled())return false;
- try{
-  const sub=await currentPushSubscription(true);
-  if(!sub){pushState='unavailable';return false;}
-  const j=sub.toJSON();let ok=true,any=false;
-  for(const r of rooms){
-   if(!r||!r.game||!r.code||r.game.ended)continue;
-   any=true;
-   const id=await pushRoomId(r.code);
-   await rememberPushRoom(id,r.code);
-   const seat=r.index===1?1:0;
-   const sent=await pushPost('/subscribe',{room:id,seat,subscription:{endpoint:j.endpoint,keys:j.keys},name:(r.game.players&&r.game.players[seat]&&r.game.players[seat].name)||''});
-   if(!sent)ok=false;
-  }
-  pushState=ok?'on':'unavailable';
-  if(!any)pushState='on';
-  rerenderAlertControls();
-  return ok;
- }catch{pushState='unavailable';rerenderAlertControls();return false;}
+function registerPushRooms(force=false){
+ if(!pushSupported()||!alertsEnabled())return Promise.resolve(false);
+ const p=pushQueue.then(async()=>{
+  if(!alertsEnabled())return false;
+  try{
+   const sub=await currentPushSubscription(true);
+   if(!sub){pushState='unavailable';rerenderAlertControls();return false;}
+   const list=rooms.filter(r=>r&&r.game&&r.code&&!r.game.ended);
+   for(const r of knownOpponents())if(r.game.ended&&!list.includes(r))list.push(r);
+   let ok=true;
+   for(const r of list){
+    if(!alertsEnabled())break;
+    if(!await pushRegisterOne(r,force===true))ok=false;
+   }
+   pushState=ok?'on':'unavailable';
+   rerenderAlertControls();
+   return ok;
+  }catch{pushState='unavailable';rerenderAlertControls();return false;}
+ });
+ pushQueue=p.catch(()=>{});
+ return p;
 }
 async function unregisterPush(){
  try{
@@ -1818,7 +1878,7 @@ async function unregisterPush(){
   }
   try{await sub.unsubscribe();}catch{}
   try{await pushDbDo('readwrite',s=>s.clear());}catch{}
-  pushRooms.clear();pushState='unknown';
+  pushRooms.clear();pushRegistered.clear();pushState='unknown';
  }catch{}
 }
 function pingPushTurn(code,seat,kind,name){
@@ -1839,8 +1899,520 @@ if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('messag
    try{if(port)port.postMessage({code});}catch{}
   })();
  }
- if(e.data&&e.data.type==='PUSH_RESUBSCRIBE'&&alertsEnabled())registerPushRooms();
+ if(e.data&&e.data.type==='PUSH_RESUBSCRIBE'&&alertsEnabled()){pushRegistered.clear();registerPushRooms(true);}
+ if(e.data&&e.data.type==='PUSH_INVITE')pollInvites(true);
 });
+
+
+// ---- v2.5.1: automatic invite joining, rematches and live new-game announcements ----
+let incomingInvites=store.get('ws2-incoming',[]);
+if(!Array.isArray(incomingInvites))incomingInvites=[];
+let dismissedInvites=store.get('ws2-dismissed-invites',[]);
+if(!Array.isArray(dismissedInvites))dismissedInvites=[];
+const INVITE_AGE=14*24*3600*1000;
+const validRoomCode=c=>typeof c==='string'&&/^[A-Z0-9]{6}$/.test(c);
+const sameName=(a,b)=>String(a||'').trim().toLowerCase()===String(b||'').trim().toLowerCase();
+
+function myPlayerId(){
+ let id=store.get('ws2-player-id','');
+ if(typeof id!=='string'||!id){id=randomId();store.set('ws2-player-id',id);}
+ return id;
+}
+function knownOpponentRoom(r){
+ return !!r&&!!r.game&&!r.game.waiting&&(r.index===0||r.index===1)&&!!r.game.players?.[1-r.index];
+}
+function newestRooms(){
+ return rooms.slice().sort((a,b)=>(b.game?.updated||0)-(a.game?.updated||0));
+}
+function sameOpponent(a,b){
+ if(!knownOpponentRoom(a)||!knownOpponentRoom(b))return false;
+ const x=a.game.players[1-a.index],y=b.game.players[1-b.index];
+ if(x.pid&&y.pid)return x.pid===y.pid;
+ return sameName(x.name,y.name);
+}
+function knownOpponents(){
+ const out=[];
+ for(const r of newestRooms())if(knownOpponentRoom(r)&&!out.some(x=>sameOpponent(x,r)))out.push(r);
+ return out;
+}
+function knownName(previous=null){
+ const saved=String(store.get('ws2-name','')||'').trim();
+ if(previous?.game?.players?.[previous.index]?.name)return String(previous.game.players[previous.index].name).slice(0,20);
+ if(saved)return saved.slice(0,20);
+ for(const r of newestRooms()){const n=r.game?.players?.[r.index]?.name;if(n)return String(n).slice(0,20);}
+ return '';
+}
+function inviteUrl(code){
+ return location.origin+location.pathname+'?room='+encodeURIComponent(code);
+}
+function parseInvite(href){
+ try{
+  const u=new URL(href,location.href);
+  let raw=u.searchParams.get('room')||u.searchParams.get('join')||u.searchParams.get('code');
+  if(!raw&&u.hash){
+   const h=u.hash.replace(/^#\/?/,'');
+   const hp=new URLSearchParams(h);
+   raw=hp.get('room')||hp.get('join')||hp.get('code');
+  }
+  return raw===null||raw===undefined?null:raw;
+ }catch{return null;}
+}
+function clearInviteUrl(){
+ try{if(location.search||location.hash)history.replaceState(null,'',location.pathname);}catch{}
+}
+function saveIncoming(){store.set('ws2-incoming',incomingInvites);}
+function removeIncoming(code){
+ const before=incomingInvites.length;
+ incomingInvites=incomingInvites.filter(i=>i.code!==code);
+ if(before!==incomingInvites.length)saveIncoming();
+}
+function visibleInvites(){
+ const now=Date.now();
+ return incomingInvites.filter(i=>i&&validRoomCode(i.code)&&now-(i.at||0)<INVITE_AGE&&!rooms.some(r=>r.code===i.code)&&!dismissedInvites.includes(i.code))
+  .sort((a,b)=>(b.at||0)-(a.at||0));
+}
+function inviteHTML(){
+ return visibleInvites().map(i=>'<div class="incoming-invite" data-invite-card="'+esc(i.code)+'">'+
+  '<button type="button" class="incoming-invite-open" data-join-invite="'+esc(i.code)+'">'+
+  '<span class="incoming-invite-label">'+(i.rematch?'Rematch invitation':'New game invitation')+'</span>'+
+  '<strong>'+esc(i.name||'Your opponent')+(i.rematch?' wants a rematch':' started a new game')+'</strong>'+
+  '<span class="incoming-invite-go">Tap to join <span aria-hidden="true">›</span></span>'+
+  '<small>Room '+esc(i.code)+'</small></button>'+
+  '<button type="button" class="incoming-invite-dismiss" data-dismiss-invite="'+esc(i.code)+'" aria-label="Dismiss invitation from '+esc(i.name||'your opponent')+'">Dismiss</button></div>').join('');
+}
+function receiveInvite(fromCode,a){
+ if(!a||!validRoomCode(a.code)||a.code===fromCode)return;
+ const r=rooms.find(x=>x.code===fromCode);
+ if(!r||!r.game)return;
+ if(a.from!==0&&a.from!==1)return;
+ if(a.from===r.index)return; // Our own announcement.
+ if(rooms.some(x=>x.code===a.code)||dismissedInvites.includes(a.code))return;
+ const at=Number(a.at)||Date.now();
+ if(Date.now()-at>INVITE_AGE)return;
+ if(incomingInvites.some(i=>i.code===a.code))return;
+ const name=String(r.game.players?.[a.from]?.name||a.name||'Your opponent').slice(0,20);
+ incomingInvites.unshift({code:a.code,fromCode,name,rematch:a.kind!=='new',at});
+ incomingInvites=incomingInvites.slice(0,20);
+ saveIncoming();
+ // Make sure this phone is subscribed so later turn alerts reach it.
+ if(alertsEnabled())registerPushRooms();
+ if(screen==='home')renderHome();
+ if(screen==='game'&&session?.kind==='online'&&G?.ended&&$('#modal').open&&modalKind==='result'&&
+    (session.code===fromCode||sameOpponent(rooms.find(x=>x.code===session.code),r)))showResult();
+ if(!(screen==='game'&&session?.code===a.code))toast(name+(a.kind==='new'?' started a new game.':' wants a rematch.')+(screen==='home'?'':' Open the main menu to join.'),4500);
+}
+function refreshInviteWatch(){
+ if(!alertsReady||typeof Net.watchInvites!=='function')return;
+ const codes=newestRooms().filter(r=>r.game&&validRoomCode(r.code)).map(r=>r.code);
+ Promise.resolve(Net.watchInvites(codes,receiveInvite)).catch(()=>{});
+}
+let invitePolling=false,lastInvitePoll=0;
+async function pollInvites(force=false){
+ refreshInviteWatch();
+ if(!alertsReady||typeof Net.invitations!=='function'||invitePolling)return;
+ if(!force&&Date.now()-lastInvitePoll<20000)return;
+ invitePolling=true;lastInvitePoll=Date.now();
+ try{
+  // Live subscription covers every saved room; polling is a fallback for the newest room with each opponent.
+  const list=new Set(knownOpponents().map(r=>r.code));
+  for(const r of newestRooms().slice(0,3))if(r.game)list.add(r.code);
+  const codes=[...list];let index=0;
+  const worker=async()=>{
+   while(index<codes.length){
+    const c=codes[index++];
+    try{for(const a of await Net.invitations(c))receiveInvite(c,a);}catch{}
+   }
+  };
+  await Promise.all([worker(),worker()]);
+ }finally{invitePolling=false;}
+}
+
+function joinStatus(code,message,error=false){
+ if(error){
+  openModal('Could not join game','<div class="join-state join-error" role="alert"><p>'+esc(message)+'</p>'+
+   (code?'<p class="fine">Room '+esc(code)+'</p>':'')+'</div><div class="stack">'+
+   (validRoomCode(code)?'<button type="button" class="primary" id="join-retry">Try again</button>':'')+
+   '<button type="button" class="secondary" id="join-other">Enter a room code</button>'+
+   '<button type="button" class="secondary" id="join-cancel">'+(screen==='game'?'Back to current game':'Back to main menu')+'</button></div>','join');
+  if($('#join-retry'))$('#join-retry').onclick=()=>acceptInvite(code);
+ }else{
+  openModal('Joining game…','<div class="join-state" role="status" aria-live="polite"><span class="join-spinner" aria-hidden="true"></span><p><b>Joining game…</b></p><p>'+esc(message||('Opening room '+code+'.'))+'</p></div>','join');
+ }
+ if($('#join-other'))$('#join-other').onclick=()=>{clearInviteUrl();onlineModal(validRoomCode(code)?code:'');};
+ if($('#join-cancel'))$('#join-cancel').onclick=()=>{clearInviteUrl();closeModal();};
+}
+const waitMs=ms=>new Promise(r=>setTimeout(r,ms));
+function withTimeout(promise,ms=12000){
+ let timer;
+ return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('The online game took too long to respond. Check your connection and try again.')),ms);})]).finally(()=>clearTimeout(timer));
+}
+function rememberPreviousLink(previous,newCode){
+ if(!previous)return;
+ const r=rooms.find(x=>x.code===previous);
+ if(r){r.nextCode=newCode;store.set('ws2-rooms',rooms);}
+}
+function preserveRoom(code){
+ if(!code)return;
+ // Saving keeps a limited number of rooms. Restore nothing here; see save().
+}
+
+let joinToken=0;
+let currentJoinCode='';
+async function joinCode(code,name,{dedicated=true}={}){
+ code=normalizeCode(code);
+ const existing=rooms.find(r=>r.code===code);
+ if(existing){
+  clearInviteUrl();removeIncoming(code);
+  if(screen==='game'&&session?.kind==='online'&&session.code===code){closeModal();sync();}
+  else{if(G&&session)save();resume(code);}
+  if(alertsEnabled())registerPushRooms().catch(()=>{});
+  return true;
+ }
+ if(!dictReady){if(dedicated)joinStatus(code,'The game is still loading. Try again in a moment.',true);else toast('The dictionary is still loading.');return false;}
+ if(busy){toast('Saving your turn. Try the invitation again in a moment.',4000);return false;}
+ if(onlineWorking)return false;
+ onlineWorking=true;
+ currentJoinCode=code;
+ const run=++joinToken;
+ if(dedicated)joinStatus(code,'Opening room '+code+'.');
+ else lockOnline(true,'Joining room '+code+'…');
+ try{
+  // Persist the claim before sending it, so a retry after a lost response can recover the seat.
+  const claims=store.get('ws2-pending-claims',{})||{};
+  const token=claims[code]||randomId();
+  claims[code]=token;
+  for(const k of Object.keys(claims).slice(0,Math.max(0,Object.keys(claims).length-20)))delete claims[k];
+  store.set('ws2-pending-claims',claims);
+
+  let g=null,lastErr=null;
+  for(let attempt=0;attempt<4;attempt++){
+   try{g=await withTimeout(Net.load(code,false));lastErr=null;}
+   catch(e){lastErr=e;}
+   if(g)break;
+   if(attempt<3)await waitMs(800*(attempt+1));
+  }
+  if(!g){
+   if(lastErr)throw lastErr;
+   throw Error('No room found with that code. The invitation may still be on its way, or the code may be wrong. Try again.');
+  }
+  let guest=null;
+  // The host itself cannot join as the guest.
+  const own=rooms.find(r=>r.game?.id===g.id);
+  if(own){resume(own.code);clearInviteUrl();return true;}
+
+  let claimedNow=false;
+  for(let attempt=0;attempt<3;attempt++){
+   try{guest=await withTimeout(Net.guest(code));break;}
+   catch(e){if(attempt===2)throw e;await waitMs(700);}
+  }
+  if(guest&&guest.token!==token)throw Error('This room already has two players. Open it on the device you used to join, or ask your friend for a new game.');
+  if(!guest){
+   if(g.ended)throw Error('This game has already finished. Ask your friend to start a new one.');
+   if(!g.waiting)throw Error('This room already has two players. Open it on the device you used to join, or ask your friend for a new game.');
+   await withTimeout(Net.claim(code,{name,token,pid:myPlayerId()}));
+   claimedNow=true;
+   for(let attempt=0;attempt<4;attempt++){
+    try{guest=await withTimeout(Net.guest(code));}catch{}
+    if(guest)break;
+    await waitMs(600*(attempt+1));
+   }
+   if(!guest)throw Error('Your place could not be confirmed yet. Check your connection and try again.');
+   if(guest.token!==token)throw Error('Another player joined this room first.');
+  }
+  let latest=null;
+  try{latest=await withTimeout(Net.load(code,false));}catch{}
+  if(latest&&Net.newer(g,latest)!==g)g=latest;
+  const incoming=incomingInvites.find(i=>i.code===code);
+  const previous=incoming?.fromCode||g.previousRoom||null;
+  if(g.waiting)g=mergeGuest(g,guest);
+  if(busy)throw Error('Another turn is being saved. Try the invitation again.');
+  if(G&&session)save();
+  removeIncoming(code);
+  openGame(g,{kind:'online',code,index:1,token});
+  clearInviteUrl();
+  rememberPreviousLink(previous,code);
+  try{
+   let saved=g;
+   if(latest?latest.waiting:true){
+    // Do not overwrite a newer state that arrived meanwhile.
+    const current=await withTimeout(Net.load(code,false)).catch(()=>null);
+    if(current&&!current.waiting)saved=current;
+    else{
+     const base=current&&current.waiting?mergeGuest(current,guest):g;
+     saved=await withTimeout(Net.save(code,base));
+    }
+   }
+   if(G?.id===g.id){
+    if(G.id===saved.id&&(G.rev===saved.rev||Net.newer(G,saved)!==G)){G=Net.newer(G,saved);render();save();}
+   }
+  }catch{toast('You joined the room. The connection will retry when you continue.');}
+  const done=store.get('ws2-pending-claims',{})||{};delete done[code];store.set('ws2-pending-claims',done);
+  // Register this phone for the new room before telling the other player that we joined.
+  (async()=>{
+   try{if(alertsEnabled())await registerRoomPush(code);}catch{}
+   if(claimedNow)pingPushTurn(code,1,'join',g.players?.[1]?.name);
+  })();
+  refreshInviteWatch();
+  return true;
+ }catch(e){
+  const msg=e?.message||'Something went wrong. Check your connection and try again.';
+  if(dedicated)joinStatus(code,msg,true);
+  else if($('#online-status'))lockOnline(false,msg);
+  else joinStatus(code,msg,true);
+  return false;
+ }finally{onlineWorking=false;}
+}
+async function acceptInvite(raw){
+ const text=String(raw??'').trim();
+ let code=text.toUpperCase();
+ // Accept a pasted full invitation as well as a plain code.
+ if(/[?/#]/.test(text)){const parsed=parseInvite(text);if(parsed!==null)code=parsed.toUpperCase();}
+ code=code.replace(/\s+/g,'');
+ if(!validRoomCode(code)){joinStatus('', 'This invitation link does not contain a valid room code. Ask your friend to send the link again.',true);return;}
+ if(rooms.some(r=>r.code===code))return joinCode(code,'');
+ if(!dictReady){joinStatus(code,'The game could not finish loading. Reconnect and reopen the invitation.',true);return;}
+ const incoming=incomingInvites.find(i=>i.code===code);
+ const previous=incoming?rooms.find(r=>r.code===incoming.fromCode):null;
+ const name=knownName(previous);
+ if(name)return joinCode(code,name);
+ // A brand-new player chooses the name their opponent will see.
+ openModal('Join game','<div class="join-state"><p><b>You are invited to room '+esc(code)+'.</b></p></div>'+
+  '<label class="field"><span>Your name</span><input id="invite-name" maxlength="20" autocomplete="given-name" placeholder="Enter your name" value=""></label>'+
+  '<div class="stack"><button type="button" class="primary wide" id="invite-join">Join game</button><button type="button" class="secondary" id="invite-cancel">Cancel</button></div>','join');
+ const go=()=>{const n=$('#invite-name').value.trim()||'Player';store.set('ws2-name',n);joinCode(code,n);};
+ $('#invite-join').onclick=go;
+ $('#invite-name').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();go();}};
+ $('#invite-cancel').onclick=()=>{clearInviteUrl();closeModal();};
+}
+
+const pushRegistered=new Map();
+let pushQueue=Promise.resolve();
+async function pushRegisterOne(r,force=false){
+ if(!pushSupported()||!alertsEnabled()||!r?.code||!r.game)return false;
+ const sub=await currentPushSubscription(true);
+ if(!sub)return false;
+ const j=sub.toJSON(),id=await pushRoomId(r.code);
+ await rememberPushRoom(id,r.code);
+ if(!alertsEnabled())return false;
+ const seat=r.index===1?1:0;
+ const name=(r.game.players&&r.game.players[seat]&&r.game.players[seat].name)||'';
+ const sig=[PUSH_URL,id,seat,j.endpoint,name].join('|');
+ const old=pushRegistered.get(sig);
+ if(!force&&old&&Date.now()-old<6*3600*1000)return true;
+ const sent=await pushPost('/subscribe',{room:id,seat,subscription:{endpoint:j.endpoint,keys:j.keys},name});
+ if(sent)pushRegistered.set(sig,Date.now());
+ return sent;
+}
+function registerRoomPush(code){
+ const p=pushQueue.then(async()=>{
+  const r=rooms.find(x=>x.code===code);
+  return r?await pushRegisterOne(r):false;
+ }).catch(()=>false);
+ pushQueue=p;
+ return p;
+}
+async function sendNewGamePush(previous,newCode,name,kind){
+ if(!pushSupported()||!previous)return false;
+ try{
+  return await pushPost('/notify',{room:await pushRoomId(previous.code),seat:previous.index===1?1:0,
+   kind:kind==='new'?'newgame':'rematch',name:String(name||'').slice(0,24),
+   nextCode:newCode,nextRoom:await pushRoomId(newCode)});
+ }catch{return false;}
+}
+
+async function announceNewGame(previous,newGame,newCode,kind){
+ if(!knownOpponentRoom(previous)||typeof Net.announce!=='function')return false;
+ const name=newGame.players[0].name;
+ const announcement={code:newCode,gameId:newGame.id,from:previous.index===1?1:0,name,kind:kind==='new'?'new':'rematch',at:Date.now()};
+ // Publish over the room both players already share. Add another recent shared room as a fallback.
+ const channels=[previous];
+ for(const r of newestRooms()){
+  if(channels.length>=2)break;
+  if(r.code!==previous.code&&sameOpponent(previous,r))channels.push(r);
+ }
+ let delivered=false;
+ for(const ch of channels){
+  for(let attempt=0;attempt<2&&!delivered;attempt++){
+   try{await withTimeout(Net.announce(ch.code,announcement));delivered=true;}catch{await waitMs(500);}
+  }
+  if(delivered){
+   // The chosen room succeeded. Still send once over the newest shared room only if needed.
+   break;
+  }
+ }
+ try{if(alertsEnabled())await registerRoomPush(newCode);}catch{}
+ let pushed=false;
+ for(const ch of channels){
+  pushed=await sendNewGamePush(ch,newCode,name,kind);
+  if(pushed)break;
+ }
+ return delivered||pushed;
+}
+
+async function newRoomCode(){
+ const abc='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+ for(let i=0;i<5;i++){
+  const code=Array.from(crypto.getRandomValues(new Uint8Array(6)),b=>abc[b%32]).join('');
+  if(rooms.some(r=>r.code===code))continue;
+  if(!await withTimeout(Net.exists(code)))return code;
+ }
+ throw Error('Could not create a room. Try again.');
+}
+
+let rematchWorking=false;
+async function startOnlineRematch(previousCode,settings={}){
+ if(rematchWorking||onlineWorking)return;
+ if(busy){toast('Saving your turn. Try again in a moment.');return;}
+ if(!dictReady){toast('The dictionary is still loading.');return;}
+ const previous=rooms.find(r=>r.code===previousCode);
+ if(!previous?.game){toast('That saved game is no longer on this device.');return;}
+ const kind=settings.kind==='new'?'new':'rematch';
+ if(kind==='rematch'){
+  // If the opponent already offered a rematch, join theirs instead of making a second room.
+  const offered=visibleInvites().find(i=>i.fromCode===previousCode||sameOpponent(previous,rooms.find(r=>r.code===i.fromCode)));
+  if(offered&&Date.now()-offered.at<24*3600*1000)return acceptInvite(offered.code);
+  // Repeated taps reopen the rematch already created for this finished game.
+  const next=previous.nextCode&&rooms.find(r=>r.code===previous.nextCode);
+  if(next?.game&&!next.game.ended&&previous.game.ended){
+   if(G&&session)save();
+   resume(next.code);
+   if(next.game.waiting)showRoom();
+   return;
+  }
+ }
+ const old=previous.game;
+ const name=settings.name||old.players[previous.index]?.name||knownName()||'Player';
+ const mode=settings.mode||old.mode||'blitz';
+ const boardMode=settings.boardMode||(old.boardMode==='random'?'random':'pinwheel');
+ const token=randomId();
+ rematchWorking=true;
+ openModal(kind==='new'?'Starting a new game':'Starting a rematch','<div class="join-state" role="status"><span class="join-spinner" aria-hidden="true"></span><p><b>Creating a new game…</b></p><p>'+(knownOpponentRoom(previous)?'Inviting '+esc(roomName(previous))+'.':'')+'</p></div>','starting');
+ try{
+  if(G&&session)save();
+  const code=await newRoomCode();
+  const game=E.create({type:'online',mode,boardMode,waiting:true,players:[{name,token},{name:knownOpponentRoom(previous)?roomName(previous):'Friend'}]});
+  game.players[0].pid=myPlayerId();
+  if(knownOpponentRoom(previous)){
+   game.previousRoom=previous.code;
+   const op=old.players[1-previous.index];
+   if(op?.pid)game.invitedPid=op.pid;
+  }
+  const saved=await withTimeout(Net.save(code,game));
+  openGame(saved,{kind:'online',code,index:0,token});
+  clearInviteUrl();
+  // Preserve the old game even when the saved list reaches its limit.
+  if(!rooms.some(r=>r.code===previous.code)){
+   const idx=rooms.findIndex((r,i)=>i>0&&i===rooms.length-1);
+   if(rooms.length>=12&&idx>=0)rooms.splice(idx,1);
+   rooms.push(previous);store.set('ws2-rooms',rooms);
+  }
+  if(kind==='rematch')rememberPreviousLink(previous.code,code);
+  refreshAlertSubscriptions();refreshInviteWatch();
+  showRoom();
+  const roomRun=code;
+  if(knownOpponentRoom(previous)){
+   setInviteDelivery(roomRun,'sending');
+   const ok=await announceNewGame(previous,saved,code,kind);
+   setInviteDelivery(roomRun,ok?'sent':'failed');
+  }
+  return code;
+ }catch(e){
+  openModal('Could not start game','<div class="join-state join-error" role="alert"><p>'+esc(e?.message||'Check your connection and try again.')+'</p></div>'+
+   '<div class="stack"><button type="button" class="primary" id="rematch-retry">Try again</button><button type="button" class="secondary" data-do="close">Close</button></div>','start-error');
+  $('#rematch-retry').onclick=()=>startOnlineRematch(previousCode,settings);
+ }finally{rematchWorking=false;}
+}
+const inviteDelivery=new Map();
+function deliveryText(code){
+ const r=rooms.find(x=>x.code===code);if(!r?.game)return '';
+ const name=r.game.waiting?(r.game.players[1]?.name&&r.game.players[1].name!=='Friend'?r.game.players[1].name:'your friend'):r.game.players[1-r.index].name;
+ const st=inviteDelivery.get(code);
+ if(st==='sending')return 'Sending the invitation to '+name+'…';
+ if(st==='sent')return 'Invitation sent to '+name+'. It will appear in their online games list.';
+ if(st==='failed')return 'The automatic invitation could not be sent. Share the link below with '+name+'.';
+ return '';
+}
+function setInviteDelivery(code,state){
+ inviteDelivery.set(code,state);
+ if(session?.kind==='online'&&session.code===code){
+  const el=$('#invite-delivery');if(el)el.textContent=deliveryText(code);
+ }
+}
+
+document.addEventListener('click',e=>{
+ const re=e.target.closest('[data-rematch-room]');
+ if(re){e.preventDefault();Sound.unlock();startOnlineRematch(re.dataset.rematchRoom);return;}
+ const join=e.target.closest('[data-join-invite]');
+ if(join){e.preventDefault();Sound.unlock();acceptInvite(join.dataset.joinInvite);return;}
+ const dismiss=e.target.closest('[data-dismiss-invite]');
+ if(dismiss){
+  e.preventDefault();const code=dismiss.dataset.dismissInvite;
+  dismissedInvites=[code,...dismissedInvites.filter(c=>c!==code)].slice(0,50);
+  store.set('ws2-dismissed-invites',dismissedInvites);removeIncoming(code);renderHome();
+ }
+});
+
+let routerReady=false,lastLaunch='';
+let queuedInvite=null;
+const acceptInviteNow=acceptInvite;
+function queueOrAccept(raw){
+ const code=String(raw??'').toUpperCase();
+ if(onlineWorking){
+  const pendingActive=screen==='game'&&session?.kind==='online'&&session.code===code;
+  if(pendingActive||queuedInvite===code)return;
+  // Avoid repeating the invitation that is currently being joined.
+  if($('#modal').open&&modalKind==='join'&&currentJoinCode===code)return;
+  queuedInvite=code;
+  const retry=()=>{
+   if(onlineWorking){setTimeout(retry,300);return;}
+   const next=queuedInvite;queuedInvite=null;
+   if(next)acceptInviteNow(next);
+  };
+  setTimeout(retry,300);return;
+ }
+ return acceptInviteNow(raw);
+}
+function routeInviteUrl(href=location.href){
+ const raw=parseInvite(href);
+ if(raw===null)return false;
+ if(!routerReady)return false;
+ queueOrAccept(raw);
+ return true;
+}
+function initInviteRouter(){
+ routerReady=true;
+ window.addEventListener('storage',e=>{
+  if(e.key==='ws2-rooms'){
+   const changed=mergeOtherWindowRooms();
+   if(changed){if(screen==='home')renderHome();refreshAlertSubscriptions();}
+  }else if(e.key==='ws2-incoming'){
+   const other=store.get('ws2-incoming',[]);
+   if(Array.isArray(other)){
+    for(const i of other)if(i&&validRoomCode(i.code)&&!incomingInvites.some(x=>x.code===i.code))incomingInvites.push(i);
+    if(screen==='home')renderHome();
+   }
+  }
+ });
+ window.addEventListener('hashchange',()=>routeInviteUrl());
+ window.addEventListener('popstate',()=>routeInviteUrl());
+ window.addEventListener('pageshow',e=>{if(e.persisted)routeInviteUrl();});
+ // Installed app: handle an invitation delivered to an already open window.
+ if('launchQueue' in window&&window.launchQueue){
+  window.launchQueue.setConsumer(params=>{
+   const target=params?.targetURL;
+   if(!target)return;
+   const raw=parseInvite(target);
+   if(raw===null)return;
+   const code=String(raw).toUpperCase();
+   // The initial launch may also be handled by boot().
+   if(screen==='game'&&session?.kind==='online'&&session.code===code)return;
+   if(onlineWorking)return;
+   if(lastLaunch===target&&$('#modal').open&&modalKind==='join')return;
+   lastLaunch=target;
+   acceptInvite(raw);
+  });
+ }
+}
 
 function startTurnAlerts(){
  alertsReady=true;
@@ -1867,6 +2439,7 @@ document.addEventListener('visibilitychange',()=>{
  if(!alertsReady)return;
  if(!document.hidden&&screen==='game'&&session?.kind==='online')closeTurnNotification(session.code);
  checkTurnAlerts();rerenderAlertControls();refreshAlertSubscriptions();
+ if(!document.hidden)pollInvites(true);
  if(document.hidden)sync();else pollAlertRooms();
 });
 window.addEventListener('pageshow',()=>{if(alertsReady){refreshAlertSubscriptions();pollAlertRooms();updateTurnBadge(true);}});
@@ -1879,17 +2452,39 @@ async function boot(){
  updateFullscreen();Sound.apply();
  try{await Promise.race([Promise.all([document.fonts.load('700 20px "Zilla Slab"'),document.fonts.load('400 40px "Titan One"'),document.fonts.load('16px Onest')]),new Promise(r=>setTimeout(r,1500))]);}catch{}
  initView();renderHome();
+ const earlyInvite=parseInvite(location.href);
+ if(earlyInvite!==null)joinStatus(String(earlyInvite).toUpperCase(),'Opening your invitation.');
  try{
   const r=await fetch('./assets/data/dictionary.txt');if(!r.ok)throw Error('Dictionary unavailable');
   E.setWords((await r.text()).split(/\r?\n/));dictReady=true;
- }catch{toast('Could not load the dictionary. Reconnect and reopen the app.',10000);return;}
- const active=store.get('ws2-active',null),invite=normalizeCode(new URLSearchParams(location.search).get('room'));
- if(invite){if(rooms.some(r=>r.code===invite))resume(invite);else onlineModal(invite);}
- else if(active?.kind==='online'&&rooms.some(r=>r.code===active.code))resume(active.code);
+ }catch{
+  if(earlyInvite!==null)joinStatus(String(earlyInvite).toUpperCase(),'Could not load the game. Reconnect and reopen the invitation.',true);
+  else toast('Could not load the dictionary. Reconnect and reopen the app.',10000);
+  return;
+ }
+ const active=store.get('ws2-active',null),invite=parseInvite(location.href);
+ initInviteRouter();
+ if(invite!==null){
+  // An explicit invitation always wins over any saved or finished game.
+  lastLaunch=location.href;
+  acceptInvite(invite);
+ }
+ else if(active?.kind==='online'&&rooms.some(r=>r.code===active.code)){
+  // If this finished game already led to an unfinished rematch, reopen the newer game.
+  let code=active.code;
+  const seen=new Set();
+  while(!seen.has(code)){
+   seen.add(code);
+   const r=rooms.find(x=>x.code===code),n=r?.nextCode&&rooms.find(x=>x.code===r.nextCode);
+   if(r?.game?.ended&&n?.game)code=n.code;else break;
+  }
+  resume(code);
+ }
  else if(active?.kind==='local'&&local&&!local.game.ended)openGame(local.game,{kind:'local'},local.draft||[],true);
  if(screen==='home')refreshHome();
  document.documentElement.dataset.ready='true';
  startTurnAlerts();
+ refreshInviteWatch();pollInvites(true);
 }
 window.addEventListener('pagehide',save);
 document.addEventListener('visibilitychange',async()=>{

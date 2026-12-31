@@ -25,4 +25,4 @@ Turn alerts: use **Turn on turn alerts** on the home screen, in an online room o
 
 Install from the **Install app** button on the home screen. This is a static site with no build step; serve the repository root.
 
-Version 2.5.0. For each release, update the version in index.html, js/app.js, js/engine.js and sw.js.
+Version 2.5.1. For each release, update the version in index.html, js/app.js, js/engine.js and sw.js.

@@ -948,3 +948,47 @@ body{position:fixed;inset:0;width:100%;height:100dvh}
  .game .side>.turn b{font-size:14px;line-height:1.2;max-width:100%;overflow-wrap:anywhere}
  .game .side>.turn small{display:block;min-width:0;max-width:100%;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.25}
 }
+
+/* v2.5.1: rematches and incoming invitations */
+.primary.rematch-main,.primary.card-rematch,.primary.finished-rematch{
+ width:100%;min-height:62px;margin:0;padding:10px 16px;clip-path:none;outline:none;
+ font:400 25px/1.15 "Titan One",sans-serif;letter-spacing:.02em;text-align:center;
+ color:#fff8e6;background:linear-gradient(#13a36b,#087f51);border:3px solid #08184d;border-radius:12px;
+ box-shadow:0 5px 0 #08184d,inset 0 3px 0 rgba(255,255,255,.4);overflow-wrap:anywhere;
+}
+.rematch-main:active,.card-rematch:active,.finished-rematch:active{transform:translateY(3px);box-shadow:0 2px 0 #08184d}
+.online-end-actions{gap:14px}
+#modal .online-end-actions .exit-main{min-height:52px;font-size:20px;box-shadow:0 4px 0 #08184d,inset 0 3px 0 rgba(255,255,255,.4)}
+.online-end-actions .end-secondary{padding-top:14px}
+.online-end-actions .end-secondary .end-view{grid-column:auto}
+.primary.card-rematch{position:relative;z-index:1;min-height:52px;margin-top:10px;font-size:19px;box-shadow:0 4px 0 #08184d,inset 0 3px 0 rgba(255,255,255,.4)}
+#modal .finished-menu .rematch-main,#modal .finished-menu .exit-main{grid-column:1/-1}
+.finished-bar{flex-wrap:wrap}
+.primary.finished-rematch{flex:1 1 100%;order:-1;min-height:52px;font-size:21px}
+.finished-rematch[hidden]{display:none!important}
+.incoming-invite{position:relative;min-width:0;border:3px solid #06143f;border-radius:12px;background:linear-gradient(135deg,#fff6b8,#ffd34d);color:#14204a;box-shadow:0 5px 0 #06143f,0 0 0 2px #087f51;overflow:hidden}
+.incoming-invite-open{display:flex;flex-direction:column;align-items:stretch;gap:8px;width:100%;padding:14px;border:0;background:transparent;text-align:left;color:inherit;clip-path:none}
+.incoming-invite-label{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:#065f3d}
+.incoming-invite-open strong{font:700 23px/1.15 "Zilla Slab",serif;color:#0b2570;overflow-wrap:anywhere}
+.incoming-invite-go{display:block;padding:12px;text-align:center;background:linear-gradient(#13a36b,#087f51);color:#fff8e6;border:3px solid #08184d;border-radius:10px;font:400 20px/1.1 "Titan One",sans-serif;box-shadow:0 3px 0 #08184d}
+.incoming-invite-open small{font-size:12px;color:#35406a}
+.incoming-invite-dismiss{display:block;width:100%;min-height:40px;border:0;border-top:2px dashed #c9b77f;background:transparent;color:#35406a;font-size:13px;font-weight:700;clip-path:none}
+.join-state{display:flex;flex-direction:column;align-items:center;gap:8px;padding:18px 4px;text-align:center}
+.join-state p{margin:0;line-height:1.4;overflow-wrap:anywhere}
+.join-error{color:#a5121e;font-weight:700}
+.join-spinner{width:42px;height:42px;border:6px solid #d8c99e;border-top-color:#0b2570;border-radius:50%;animation:join-spin .8s linear infinite}
+@keyframes join-spin{to{transform:rotate(360deg)}}
+.invite-delivery{text-align:center;font-weight:700}
+.invite-delivery:empty{display:none}
+@media(prefers-reduced-motion:reduce){.join-spinner{animation:none;border-top-color:#d8c99e;border-color:#0b2570}}
+@media(orientation:landscape) and (max-height:540px){
+ .online-end-actions{gap:10px}
+ #modal .online-end-actions .rematch-main{min-height:50px;font-size:21px}
+ #modal .online-end-actions .exit-main{min-height:46px;font-size:18px}
+}
+@media(orientation:portrait) and (max-height:650px){
+ .online-end-actions{gap:10px}
+ #modal .online-end-actions .rematch-main{min-height:50px;font-size:21px}
+ #modal .online-end-actions .exit-main{min-height:44px;font-size:18px}
+ .online-end-actions .end-secondary{gap:10px;padding-top:10px}
+}

@@ -1,5 +1,5 @@
 'use strict';
-const RELEASE='2.5.0';
+const RELEASE='2.5.1';
 const CACHE='word-stacker-v'+RELEASE;
 const BASE_ASSETS=['./','./index.html','./icons/favicon.ico','./icons/favicon-32.png','./assets/fonts/titan-one.woff2','./assets/share-v21.png','./assets/logo.png','./style.css','./manifest.webmanifest','./vendor/three.min.js','./js/engine.js','./js/net.js','./js/view.js','./js/app.js','./js/ai-worker.js','./js/turn-timer.js','./assets/data/dictionary.txt','./assets/fonts/onest.woff2','./assets/fonts/zilla-bold.woff2','./icons/apple-touch-icon.png','./icons/icon-192.png','./icons/icon-512.png','./icons/icon-maskable-512.png',
 ...['pick-1','pick-2','pick-3','place-1','place-2','stack-1','stack-2','paper-1','paper-2','paper-3','invalid-1','bell-1','bell-2','bell-3'].map(n=>'./assets/sfx/'+n+'.mp3')];
@@ -109,14 +109,21 @@ self.addEventListener('push',e=>{
  let data={};try{data=e.data?e.data.json():{};}catch{}
  e.waitUntil((async()=>{
   const id=typeof data.room==='string'?data.room:null;
-  const code=id?await pushLookupRoom(id):null;
+  const invitation=(data.kind==='rematch'||data.kind==='newgame')&&typeof data.nextCode==='string'&&/^[A-Z0-9]{6}$/.test(data.nextCode);
+  let code=invitation?data.nextCode:(id?await pushLookupRoom(id):null);
+  if(invitation&&typeof data.nextRoom==='string'){
+   try{await pushStoreRoom(data.nextRoom,code);}catch{}
+  }
   const name=typeof data.name==='string'?data.name.trim().slice(0,24):'';
   let title='Your turn in Word Stacker',body=name?name+' played. It is your turn.':'Your opponent played. It is your turn.';
   if(data.kind==='join'){title=name?name+' joined your Word Stacker game':'A friend joined your Word Stacker game';body='Tap to open the game.';}
   if(data.kind==='over'){title=name?'Game finished vs '+name:'Word Stacker game finished';body=(name||'Your opponent')+' made the final move. Tap to see the result.';}
+  if(data.kind==='rematch'){title=(name||'Your opponent')+' wants a rematch';body='Tap to join the new Word Stacker game.';}
+  if(data.kind==='newgame'){title=(name||'Your opponent')+' started a new game';body='Tap to join the new Word Stacker game.';}
   const options={body,icon:new URL('./icons/icon-192.png',self.registration.scope).href,badge:new URL('./icons/favicon-32.png',self.registration.scope).href,data:{code,room:id}};
   if(code){options.tag='word-stacker-turn-'+code;options.renotify=true;}
   await self.registration.showNotification(title,options);
+  if(invitation){try{for(const c of await self.clients.matchAll({type:'window',includeUncontrolled:true}))if(c.url.startsWith(self.registration.scope))c.postMessage({type:'PUSH_INVITE'});}catch{}}
   try{
    if(self.navigator.setAppBadge){
     const shown=await self.registration.getNotifications();
@@ -135,3 +142,17 @@ self.addEventListener('pushsubscriptionchange',e=>{
   }catch{}
  })());
 });
+
+function pushStoreRoom(id,code){
+ return new Promise(resolve=>{
+  try{
+   const req=indexedDB.open('word-stacker-push',1);
+   req.onupgradeneeded=()=>{try{req.result.createObjectStore('rooms');}catch{}};
+   req.onsuccess=()=>{
+    try{const db=req.result,tx=db.transaction('rooms','readwrite');tx.objectStore('rooms').put(code,id);
+     tx.oncomplete=()=>{db.close();resolve(true);};tx.onerror=()=>{db.close();resolve(false);};}catch{resolve(false);}
+   };
+   req.onerror=()=>resolve(false);
+  }catch{resolve(false);}
+ });
+}
