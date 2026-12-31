@@ -1,6 +1,6 @@
 'use strict';
 (()=>{
-const VERSION='2.3.3',CHANNEL='live';
+const VERSION='2.3.4',CHANNEL='live';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={
@@ -883,6 +883,44 @@ async function share(text,url){
  if(navigator.share){try{await navigator.share({title:'Word Stacker',text,url});return;}catch(e){if(e.name==='AbortError')return;}}
  copy(text+' '+url);
 }
+const GAME_INVITE_URL='https://thefridgeunpluggedwpg.github.io/word-stacker/';
+let gameShareTimer=0;
+ function gameShareStatus(message){
+ const el=$('#game-share-status');
+ clearTimeout(gameShareTimer);el.textContent=message;el.hidden=!message;
+ gameShareTimer=setTimeout(()=>{el.hidden=true;el.textContent='';},3000);
+ }
+ async function copyGameLink(){
+ const url=GAME_INVITE_URL;
+ let ok=false;
+ try{await navigator.clipboard.writeText(url);ok=true;}
+ catch{
+  const a=document.createElement('textarea');a.value=url;a.setAttribute('readonly','');
+  a.style.cssText='position:fixed;top:0;left:0;opacity:0;font-size:16px';
+  document.body.append(a);a.select();
+  try{ok=document.execCommand('copy');}catch{}
+  a.remove();
+ }
+ const manual=$('#game-share-manual');manual.hidden=ok;
+ if(ok)gameShareStatus('Link copied!');
+ else{
+  gameShareStatus('Could not copy automatically. Select and copy the link below.');
+  manual.focus();manual.select();
+ }
+ }
+ function inviteToGame(){
+ const ua=navigator.userAgent||'';
+ const mobile=/Android|iPhone|iPad|iPod|Mobile/i.test(ua)||(/Macintosh/i.test(ua)&&navigator.maxTouchPoints>1)||!!(navigator.userAgentData&&navigator.userAgentData.mobile);
+ if(!mobile||typeof navigator.share!=='function')return copyGameLink();
+ try{
+  const result=navigator.share({title:'Word Stacker',text:'Play Word Stacker with me! Install it free:',url:GAME_INVITE_URL});
+  return Promise.resolve(result).catch(e=>{
+   if(e&&e.name==='AbortError')return;
+   return copyGameLink();
+  });
+ }catch{return copyGameLink();}
+ }
+
 window.WS=null;
 
 /* PART TWO */
@@ -1148,6 +1186,8 @@ async function action(a){
  case 'online':return onlineModal();
  case 'continue':if(local)return openGame(local.game,{kind:'local'},local.draft||[],true);return;
  case 'home':return home();
+ case 'invite-game':return inviteToGame();
+ case 'copy-game':return copyGameLink();
  case 'rules':return rules();
  case 'controls':return openModal('Controls',controlsHTML(),'controls');
  case 'options':return options();
