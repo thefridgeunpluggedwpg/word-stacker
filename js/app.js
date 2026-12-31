@@ -1,6 +1,6 @@
 'use strict';
 (()=>{
-const VERSION='2.3.4',CHANNEL='live';
+const VERSION='2.3.5',CHANNEL='live';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={
@@ -61,9 +61,98 @@ function toast(msg,ms=2600){const t=$('#toast');t.textContent=msg;t.hidden=false
 })();
 function saveOpts(){store.set('ws2-options',opts);Sound.apply();}
 
+// Rack arrangement is local UI state, stored by game, player and tile ID.
+const RACK_KEY='ws2-rack-orders';
+let rackOrders=store.get(RACK_KEY,{});
+if(!rackOrders||typeof rackOrders!=='object'||Array.isArray(rackOrders))rackOrders={};
+function writeRackOrders(){store.set(RACK_KEY,rackOrders);}
+function gameRackEntry(id,create=true){
+ const key=String(id);
+ if(!rackOrders[key]&&create){
+  rackOrders[key]={};
+  const keys=Object.keys(rackOrders);
+  while(keys.length>40)delete rackOrders[keys.shift()];
+ }
+ return rackOrders[key];
+}
+function mergeRack(rack,order){
+ const available=new Map(rack.map(t=>[String(t.id),t]));
+ if(!Array.isArray(order))return rack.slice();
+ const used=new Set(),slots=[];
+ for(const id of order){
+  const key=String(id);
+  if(available.has(key)&&!used.has(key)){slots.push(available.get(key));used.add(key);}
+  else slots.push(null);
+ }
+ const fresh=rack.filter(t=>{const key=String(t.id);if(used.has(key))return false;used.add(key);return true;});
+ let f=0;const merged=[];
+ for(const t of slots){
+  if(t)merged.push(t);
+  else if(f<fresh.length)merged.push(fresh[f++]);
+ }
+ return merged.concat(fresh.slice(f));
+}
+function applyRackOrders(){
+ if(!G||!session)return;
+ const latest=store.get(RACK_KEY,null);
+ if(latest&&typeof latest==='object'&&!Array.isArray(latest))rackOrders=latest;
+ const entry=gameRackEntry(G.id);let changed=false;
+ G.players.forEach((p,i)=>{
+  if(session.kind==='online'){
+   if(i!==session.index)return;
+  }else if(p.ai)return;
+  const merged=mergeRack(p.rack,entry[i]);
+  p.rack=merged;
+  const ids=merged.map(t=>t.id);
+  if(!Array.isArray(entry[i])||entry[i].join(',')!==ids.join(',')){entry[i]=ids;changed=true;}
+ });
+ if(changed)writeRackOrders();
+}
+function rememberRack(){
+ if(!G||!session)return;
+ const latest=store.get(RACK_KEY,null);
+ if(latest&&typeof latest==='object'&&!Array.isArray(latest))rackOrders=latest;
+ const i=viewer(),entry=gameRackEntry(G.id);
+ entry[i]=G.players[i].rack.map(t=>t.id);writeRackOrders();
+}
+// Preserve arrangements saved by earlier versions before the home screen refreshes games.
+{
+ const legacy=[];
+ if(local?.game)legacy.push({game:local.game,kind:'local'});
+ for(const r of rooms)if(r?.game)legacy.push({game:r.game,kind:'online',index:r.index});
+ let changed=false;
+ for(const old of legacy){
+  const g=old.game;
+  if(g.id==null||!Array.isArray(g.players)||gameRackEntry(g.id,false))continue;
+  const entry=gameRackEntry(g.id);
+  g.players.forEach((p,i)=>{
+   if((old.kind==='online'&&i===old.index)||(old.kind==='local'&&!p.ai))entry[i]=(p.rack||[]).map(t=>t.id);
+  });
+  changed=true;
+ }
+ if(changed)writeRackOrders();
+}
+function preserveDraft(prev,next){
+ if(!prev||!next||next.ended||!session||session.kind!=='online')return [];
+ const p=next.players[session.index];
+ return pending.filter(m=>{
+  if(!p?.rack.some(t=>t.id===m.id))return false;
+  const before=prev.board[m.r]?.[m.c]||[],after=next.board[m.r]?.[m.c];
+  if(!after||after.length>=E.MAX_STACK_HEIGHT)return false;
+  if(before.length!==after.length||before.some((t,i)=>t.id!==after[i].id))return false;
+  const under=after[after.length-1];
+  return !under||under.l!==m.l;
+ });
+}
+function restoreDraftMessage(before,after){
+ const count=before-after;
+ if(count>0)toast(count===1?'An unplayed tile returned to your rack.':count+' unplayed tiles returned to your rack.');
+}
+
 function save(){
+ if(G&&session)applyRackOrders();
  if(!G||!session){store.set('ws2-active',null);return;}
- const draft=pending.map(p=>({id:p.id,r:p.r,c:p.c,l:p.l}));
+ const draft=pending.map(p=>({id:p.id,r:p.r,c:p.c,l:p.l,under:(E.top(G,p.r,p.c)?.id??null)}));
  if(session.kind==='local'){local={game:G,draft,handoff};store.set('ws2-local',local);}
  else{
   let r=rooms.find(x=>x.code===session.code);
@@ -111,9 +200,15 @@ function openGame(g,s,draft=[],returned=false){
  }
 }
 function restore(draft){
- if(!G||!draft||G.ended||G.turn!==viewer())return [];
+ if(!G||!draft||G.ended||(session?.kind!=='online'&&G.turn!==viewer()))return [];
  const p=G.players[viewer()];
- return draft.filter(m=>p.rack.some(t=>t.id===m.id)).map(m=>{const t=p.rack.find(t=>t.id===m.id);return {id:m.id,r:m.r,c:m.c,l:t.l==='_'?m.l:t.l,b:t.l==='_',p:viewer()};});
+ return draft.filter(m=>{
+  if(!p.rack.some(t=>t.id===m.id))return false;
+  const st=G.board[m.r]?.[m.c];if(!st||st.length>=E.MAX_STACK_HEIGHT)return false;
+  const under=st[st.length-1];
+  if(Object.prototype.hasOwnProperty.call(m,'under')&&m.under!==(under?.id??null))return false;
+  return !under||under.l!==m.l;
+ }).map(m=>{const t=p.rack.find(t=>t.id===m.id);return {id:m.id,r:m.r,c:m.c,l:t.l==='_'?m.l:t.l,b:t.l==='_',p:viewer()};});
 }
 function home(){
  clearReturns();cancelPlayback();aiThinking=false;
@@ -221,6 +316,7 @@ function tileHTML(t){
 }
 function render(cells=null){
  if(!G)return;
+ applyRackOrders();
  $('#players').className='players count-'+G.players.length;
  $('#players').innerHTML=G.players.map((p,i)=>'<div class="player p'+i+(G.turn===i&&!G.ended?' active':'')+'"><span class="player-name">'+esc(p.name)+(session.kind==='online'&&i===session.index?' <em>(you)</em>':'')+'</span><b>'+p.score+'</b></div>').join('');
  const cur=G.players[G.turn];let title,sub;
@@ -261,6 +357,7 @@ function render(cells=null){
  $('.shuffle').disabled=!canReorder();$('#flat-btn').setAttribute('aria-pressed',String(opts.flat));
 }
 function renderRack(animate=true){
+ applyRackOrders();
  const rack=$('#rack'),p=G.players[viewer()],before=new Map();
  for(const [id,el] of rackEls)before.set(id,el.offsetLeft);
  if(covered()){rack.classList.add('covered');rack.innerHTML='<div class="rack-cover">'+(handoff?'Tiles hidden until you’re ready':'Computer’s turn')+'</div>';rackEls.clear();return;}
@@ -777,12 +874,21 @@ function receive(s,force=false){
   if(rejectedOnline!==key){rejectedOnline=key;toast('Online move rejected: '+incomingIssue+' Both players should update the game.',5000);}
   return;
  }
- const prev=G;cancelDrag();
+ const prev=G;
+ // Keep a rack rearrangement that is in progress when an update arrives.
+ if(drag&&drag.mode==='rack'){
+  const p=G.players[viewer()];
+  p.rack=mergeRack(p.rack,drag.order);rememberRack();
+ }
+ cancelDrag();
  if(playback){
   // Finish the earlier visual sequence before installing the newer board.
   skipPlayback();
  }
- clearReturns();G=s;pending=[];selected=null;
+ const draftCount=pending.length,keptDraft=preserveDraft(prev,s);
+ clearReturns();G=s;pending=keptDraft;
+ if(selected!==null&&!G.players[viewer()].rack.some(t=>t.id===selected))selected=null;
+ restoreDraftMessage(draftCount,pending.length);
  const h=G.history.at(-1),old=prev.history.length;
  const incoming=G.history.length>old?[...G.history.slice(old)].reverse().find(x=>x.type==='play'&&x.player!==session.index):null;
  if(G.history.length>old&&h&&h.player!==session.index){
@@ -1117,7 +1223,7 @@ function finishDrag(){
  if(!drag)return;const d=drag;drag=null;resetRack();
  if(d.mode==='rack'){
   const p=G.players[viewer()],map=new Map(p.rack.map(t=>[t.id,t]));
-  p.rack=d.order.map(id=>map.get(id)).filter(Boolean);save();Sound.play('place');render();return;
+  p.rack=mergeRack(p.rack,d.order);rememberRack();save();Sound.play('place');render();return;
  }
  const cell=View.dropCell(d.x,d.y-(d.touch?38:0));
  if(cell&&canAct()){place(d.id,cell);return;}
@@ -1210,7 +1316,7 @@ async function action(a){
   if(!canReorder())return;
   const p=G.players[viewer()],old=p.rack.map(t=>t.id).join(',');
   if(p.rack.length>1){let n=0;do{E.shuffle(p.rack);}while(p.rack.map(t=>t.id).join(',')===old&&++n<8);}
-  Sound.play('paper');save();return renderRack();
+  rememberRack();Sound.play('paper');save();return renderRack();
  }
  case 'recall':if(canAct()){selected=null;returnToRack(pending.map(p=>p.id));render();}return;
  case 'swap':return swapModal();

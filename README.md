@@ -23,4 +23,4 @@ The game also supports play against the computer and pass and play for 2–4 peo
 
 Install from the **Install app** button on the home screen. This is a static site with no build step; serve the repository root.
 
-Version 2.3.4. For each release, update the version in index.html, js/app.js, js/engine.js and sw.js.
+Version 2.3.5. For each release, update the version in index.html, js/app.js, js/engine.js and sw.js.
