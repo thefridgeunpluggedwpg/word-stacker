@@ -38,7 +38,7 @@ const players=['#1f5fd1','#e8412c','#1f9a3c','#8a3fd1'];
 let faceBump=null;
 let viewValues=E.valuesFor(null);
 function tileFace(letter,blank,pending){
- const points=blank?0:(viewValues[letter]??'');
+ const points=blank?viewValues._:(viewValues[letter]??'');
  const key=letter+':'+(blank?1:0)+':'+(pending?1:0)+':'+points;
  if(tileMats[key])return tileMats[key];
  const R=rng(letter.charCodeAt(0)*91+7);
@@ -328,14 +328,10 @@ function picture(g,x,y,z,seed){
  c.fillStyle='#1f9a3c';c.beginPath();c.moveTo(0,140);c.quadraticCurveTo(75,90,128,130);c.lineTo(128,160);c.lineTo(0,160);c.fill();});
  const p=new THREE.Mesh(new THREE.PlaneGeometry(4.8,5.8),new THREE.MeshBasicMaterial({map:art}));p.position.set(x,y,z+.32);g.add(p);
 }
-function buildBoard(){
- // Glossy printed family-game board: navy frame, gold rule, bold primary premium squares.
- const frame=new THREE.MeshStandardMaterial({color:'#0a2472',roughness:.32,metalness:.05});
- box(scene,16.6,.72,16.6,0,-.44,0,frame,true);
- const edge=new THREE.MeshStandardMaterial({color:'#f2b21b',metalness:.55,roughness:.3});
- box(scene,16.85,.18,16.85,0,-.78,0,edge);
- const lip=new THREE.MeshStandardMaterial({color:'#081c5c',roughness:.35});
- box(scene,16.35,.12,16.35,0,-.1,0,lip);
+function paintBoard(g){
+ const key=g?JSON.stringify([g.boardMode??'legacy',g.boardSeed??null,g.boardVersion??null]):'default';
+ if(boardSurface&&paintedBoard===key)return;
+ const layout=E.layoutFor(g||null);
  const R=rng(44);
  const N=PHONE?1280:1792;
  const t=cvs(N,N),hc=cvs(N/2,N/2),rc=cvs(N/2,N/2),ao=cvs(N/2,N/2);
@@ -345,10 +341,10 @@ function buildBoard(){
  h.fillStyle='#404040';h.fillRect(0,0,hc.width,hc.height);
  rc2.fillStyle='#707070';rc2.fillRect(0,0,rc.width,rc.height);
  a2.fillStyle='#ffffff';a2.fillRect(0,0,ao.width,ao.height);
- const colors=['#fff3cf','#45bdf5','#1f55d8','#ffb800','#f01e2c'];
- const ink=['#1b2a55','#0d2f66','#ffffff','#5a2a00','#ffffff'];
+ const colors=['#fff3cf','#45bdf5','#1f55d8','#ffb800','#f01e2c','#a20ee8'];
+ const ink=['#1b2a55','#0d2f66','#ffffff','#5a2a00','#ffffff','#ffffff'];
  for(let r=0;r<15;r++)for(let col=0;col<15;col++){
-  const p=E.P[r][col],x=col*S,y=r*S;
+  const p=layout[r][col],x=col*S,y=r*S;
   const g=c.createLinearGradient(x,y,x+S,y+S);
   g.addColorStop(0,colors[p]);g.addColorStop(1,p===0?'#fbe7b0':colors[p]);
   c.fillStyle=g;c.fillRect(x+2.5,y+2.5,S-5,S-5);
@@ -368,17 +364,37 @@ function buildBoard(){
   }else if(p){
    c.textAlign='center';c.textBaseline='middle';
    c.fillStyle='rgba(0,0,0,.22)';
-   c.font='400 '+(S*.50).toFixed(0)+'px "Titan One", "Arial Black", sans-serif';c.fillText(p===1||p===3?'2×':'3×',x+S/2+2,y+S*.42+3);
-   c.fillStyle=ink[p];c.fillText(p===1||p===3?'2×':'3×',x+S/2,y+S*.42);
-   c.font='800 '+(S*.19).toFixed(0)+'px Onest, Arial, sans-serif';c.fillText(p<=2?'LETTER':'WORD',x+S/2,y+S*.77);
+   c.font='400 '+(S*.50).toFixed(0)+'px "Titan One", "Arial Black", sans-serif';c.fillText(p===1||p===3?'2×':p===5?'4×':'3×',x+S/2+2,y+S*.42+3);
+   c.fillStyle=ink[p];c.fillText(p===1||p===3?'2×':p===5?'4×':'3×',x+S/2,y+S*.42);
+   c.font='800 '+(S*.19).toFixed(0)+'px Onest, Arial, sans-serif';c.fillText(p===3||p===4?'WORD':'LETTER',x+S/2,y+S*.77);
   }else{
    c.fillStyle='rgba(18,58,143,.14)';c.beginPath();c.arc(x+S/2,y+S/2,S*.035,0,Math.PI*2);c.fill();
   }
  }
  // Printed border lettering on the frame, drawn on the board texture edges is not possible; frame carries a gold rule instead.
  const map=colourTex(t);
- const board=new THREE.Mesh(uv2(new THREE.PlaneGeometry(15,15)),new THREE.MeshPhysicalMaterial({map,normalMap:normalMap(hc,1.4),normalScale:new THREE.Vector2(.35,.35),roughnessMap:greyTex(rc),roughness:.7,aoMap:greyTex(ao),aoMapIntensity:.8,clearcoat:0,clearcoatRoughness:.12,envMapIntensity:.15}));
- board.rotation.x=-Math.PI/2;board.position.y=-.035;board.receiveShadow=true;scene.add(board);
+ const roughness=greyTex(rc);
+ if(!boardSurface){
+ boardSurface=new THREE.Mesh(uv2(new THREE.PlaneGeometry(15,15)),new THREE.MeshPhysicalMaterial({map,normalMap:normalMap(hc,1.4),normalScale:new THREE.Vector2(.35,.35),roughnessMap:roughness,roughness:.7,aoMap:greyTex(ao),aoMapIntensity:.8,clearcoat:0,clearcoatRoughness:.12,envMapIntensity:.15}));
+ boardSurface.rotation.x=-Math.PI/2;boardSurface.position.y=-.035;boardSurface.receiveShadow=true;scene.add(boardSurface);
+ }else{
+  const oldMap=boardSurface.material.map,oldRough=boardSurface.material.roughnessMap;
+  boardSurface.material.map=map;boardSurface.material.roughnessMap=roughness;
+  boardSurface.material.needsUpdate=true;
+  oldMap.dispose();oldRough.dispose();
+ }
+ paintedBoard=key;paintedLayout=layout.map(row=>row.slice());dirty=true;
+}
+let boardSurface=null,paintedBoard=null,paintedLayout=null;
+function buildBoard(){
+ // Glossy printed family-game board: navy frame, gold rule, bold primary premium squares.
+ const frame=new THREE.MeshStandardMaterial({color:'#0a2472',roughness:.32,metalness:.05});
+ box(scene,16.6,.72,16.6,0,-.44,0,frame,true);
+ const edge=new THREE.MeshStandardMaterial({color:'#f2b21b',metalness:.55,roughness:.3});
+ box(scene,16.85,.18,16.85,0,-.78,0,edge);
+ const lip=new THREE.MeshStandardMaterial({color:'#081c5c',roughness:.35});
+ box(scene,16.35,.12,16.35,0,-.1,0,lip);
+ paintBoard(null);
  const corner=new THREE.MeshStandardMaterial({color:'#f2b21b',metalness:.6,roughness:.28});
  for(const x of [-7.95,7.95])for(const z of [-7.95,7.95]){const m=new THREE.Mesh(new THREE.CylinderGeometry(.2,.2,.08,16),corner);m.position.set(x,-.0,z);scene.add(m);}
 }
@@ -487,6 +503,7 @@ function clear(g){while(g.children.length)g.remove(g.children[0]);}
 function sync(g,pending=[],hidden=null){
  if(!renderer||!g)return;
  viewValues=E.valuesFor(g);
+ paintBoard(g);
  clear(tileGroup);clear(ghostGroup);clear(markGroup);animations=[];
  if(renderer)renderer.shadowMap.needsUpdate=true;
  const newGame=lastBoardKey!==g.id;lastBoardKey=g.id;
@@ -981,5 +998,5 @@ return {init,sync,animate,playSequence,finishSequence,frameWord,sequenceState,re
  zoom:f=>zoomAt(target.zoom*f,rect.left+w/2,rect.top+h/2),
  state:()=>({...cam,target:{...target},flat}),
  snapshot:()=>{if(!renderer)return '';renderFrame();return renderer.domElement.toDataURL('image/png');},
- isFlat:()=>flat};
+ isFlat:()=>flat,boardLayout:()=>paintedLayout};
 })();

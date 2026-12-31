@@ -1,6 +1,6 @@
 'use strict';
 (()=>{
-const VERSION='2.3.7',CHANNEL='live';
+const VERSION='2.4.0',CHANNEL='live';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={
@@ -312,7 +312,7 @@ async function refreshHome(){
 
 function tileHTML(t){
  const blank=t.l==='_'||t.b;
- return '<span class="face"><b>'+esc(t.l==='_'?'★':t.l)+'</b><small>'+(t.l==='_'?'':blank?0:E.value(t,G||null))+'</small></span>';
+ return '<span class="face"><b>'+esc(t.l==='_'?'★':t.l)+'</b><small>'+(t.l==='_'?(E.value(t,G||null)||''):E.value(t,G||null))+'</small></span>';
 }
 function render(cells=null){
  if(!G)return;
@@ -371,7 +371,7 @@ function renderRack(animate=true){
   const used=pending.some(m=>m.id===t.id);
   el.className='rack-tile'+(used?' used':'')+(selected===t.id?' selected':'')+(t.l==='_'?' blank':'');
   el.innerHTML=tileHTML(t);
-  el.setAttribute('aria-label',(t.l==='_'?'Blank tile':'Letter '+t.l+', '+E.value(t,G||null)+' points')+(used?', placed on board':''));
+  el.setAttribute('aria-label',(t.l==='_'?'Blank tile'+(E.value(t,G||null)?', '+E.value(t,G||null)+' points':''):'Letter '+t.l+', '+E.value(t,G||null)+' points')+(used?', placed on board':''));
   el.setAttribute('aria-pressed',String(selected===t.id));el.disabled=!canReorder()||used;
   if(returns.has(t.id)&&!returns.get(t.id).landed)el.classList.add('returning');
   next.set(t.id,el);
@@ -421,8 +421,17 @@ function place(id,cell,letter=null){
  save();render();
 }
 function chooseBlank(cb){
- openModal('Choose a letter','<p>Your blank tile scores zero points.</p><div class="alphabet">'+[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(c=>'<button class="rack-like" data-letter="'+c+'">'+c+'</button>').join('')+'</div>','blank');
- $$('[data-letter]').forEach(b=>b.onclick=()=>{closeModal();cb(b.dataset.letter);});
+ openModal('Choose a letter','<p>'+(E.valuesFor(G||null)['_']?'Your blank tile is worth '+E.valuesFor(G||null)['_']+ ' points, whatever letter you choose. Bonus squares still apply.':'Your blank tile scores zero points.')+'</p><div class="alphabet">'+[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(c=>'<button class="rack-like" data-letter="'+c+'">'+c+'</button>').join('')+'</div>','blank');
+ // Ignore a compatibility click from the same touch that opened this dialog.
+ const opened=performance.now();let pressed=false;
+ const choose=b=>{
+  b.onpointerdown=()=>{pressed=true;};
+  b.onclick=e=>{
+   if(e.detail!==0&&!pressed&&performance.now()-opened<600)return;
+   closeModal();cb(b.dataset.letter);
+  };
+ };
+ $$('[data-letter]').forEach(choose);
 }
 
 let playback=null,aiThinking=false,skipPointer=null,suppressSkipClick=false;
@@ -928,10 +937,22 @@ function modeField(mode){
  return '<label class="field"><span>Game length</span><select id="setup-mode">'+
  [['blitz','Blitz — 100 points'],['quick','Quick — 200 points'],['standard','Classic — entire tile bag']].map(([v,l])=>'<option value="'+v+'"'+(v===mode?' selected':'')+'>'+l+'</option>').join('')+'</select></label>';
 }
+function boardField(mode=store.get('ws2-board','pinwheel')){
+ if(mode!=='random')mode='pinwheel';
+ const option=(v,title,desc)=>'<label class="board-option"><input type="radio" name="setup-board" value="'+v+'"'+(mode===v?' checked':'')+'><span class="board-option-card"><b>'+title+'</b><small>'+desc+'</small></span></label>';
+ return '<fieldset class="board-choices"><legend>Board</legend><div class="board-choice-grid">'+
+ option('pinwheel','Standard board','Fixed original layout')+
+ option('random','Random board','New bonus squares each game, more multipliers and rare 4× letters')+
+ '</div></fieldset>';
+}
+function chosenBoard(){
+ const mode=$('input[name="setup-board"]:checked')?.value||'pinwheel';
+ store.set('ws2-board',mode);return mode;
+}
 function onlineModal(invite=''){
  openModal('Play on two phones',
  '<label class="field"><span>Your name</span><input id="online-name" maxlength="20" autocomplete="given-name" placeholder="Enter your name" value="'+esc(store.get('ws2-name',''))+'"></label>'+
- '<div class="online-grid"><section class="online-part"><h3>Start a game</h3>'+modeField('blitz')+'<button class="primary wide" id="create-room">Create room</button></section>'+
+ '<div class="online-grid"><section class="online-part"><h3>Start a game</h3>'+modeField('blitz')+boardField()+'<button class="primary wide" id="create-room">Create room</button></section>'+
  '<section class="online-part"><h3>Join a friend</h3><label class="field"><span>Room code</span><input id="join-code" class="code-input" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC234" value="'+esc(invite)+'"></label><button class="secondary wide" id="join-room">Join room</button></section></div>'+
  '<p id="online-status" class="form-status" role="status"></p><p class="fine">Both players use the same room code. You can close the app and take your next turn hours later.</p>','online');
  $('#create-room').onclick=createRoom;$('#join-room').onclick=joinRoom;
@@ -942,12 +963,12 @@ let onlineWorking=false;
 async function createRoom(){
  if(onlineWorking)return;
  if(!dictReady)return toast('The dictionary is still loading.');
- const name=playerName(),mode=$('#setup-mode').value,token=randomId();
+ const name=playerName(),mode=$('#setup-mode').value,boardMode=chosenBoard(),token=randomId();
  onlineWorking=true;lockOnline(true,'Creating your room…');
  try{
   const abc='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let code='';
   for(let i=0;i<5;i++){code=Array.from(crypto.getRandomValues(new Uint8Array(6)),b=>abc[b%32]).join('');if(!await Net.exists(code))break;if(i===4)throw Error('Could not create a room. Try again.');}
-  const g=await Net.save(code,E.create({type:'online',mode,waiting:true,players:[{name,token},{name:'Friend'}]}));
+  const g=await Net.save(code,E.create({type:'online',mode,boardMode,waiting:true,players:[{name,token},{name:'Friend'}]}));
   openGame(g,{kind:'online',code,index:0,token});showRoom();
  }catch(e){lockOnline(false,e.message);}finally{onlineWorking=false;}
 }
@@ -978,7 +999,8 @@ function resume(code){
 function showRoom(){
  if(session?.kind!=='online')return;
  const code=session.code,url=location.origin+location.pathname+'?room='+code;
- openModal('Your game room','<div class="room-code">'+esc(code)+'</div><p>'+(G.waiting?'Your friend can enter this code under <b>Play on two phones</b>.':'You are playing with <b>'+esc(G.players[1-session.index].name)+'</b>.')+'</p>'+
+ openModal('Your game room','<p class="room-board"><b>'+(G.boardMode==='random'?'Random board':'Standard board')+'</b> · Both players should use the latest version of Word Stacker.</p>'+
+ '<div class="room-code">'+esc(code)+'</div><p>'+(G.waiting?'Your friend can enter this code under <b>Play on two phones</b>.':'You are playing with <b>'+esc(G.players[1-session.index].name)+'</b>.')+'</p>'+
  '<div class="stack"><button class="primary" id="share-invite">Share invitation</button><button class="secondary" id="copy-code">Copy room code</button><button class="secondary" data-do="close">Back to board</button></div>'+
  '<p class="fine">Return to this game by reopening the app on the same device.</p>','room');
  $('#share-invite').onclick=()=>share('Play Word Stacker with me. Room code: '+code,url);
@@ -1049,7 +1071,7 @@ function setup(type){
  openModal(type==='ai'?'Play the computer':'Pass and play',
  (type==='ai'?'<label class="field"><span>Computer difficulty</span><select id="setup-diff"><option value="easy">Easy</option><option value="medium" selected>Medium</option><option value="hard">Hard</option></select></label>':
  '<label class="field"><span>Players</span><select id="setup-count"><option value="2">2 players</option><option value="3">3 players</option><option value="4">4 players</option></select></label>')+
- '<div id="names" class="names"></div>'+modeField(store.get('ws2-mode','blitz'))+'<button class="primary wide" id="start-local">Start game</button>'+replace,'setup');
+ '<div id="names" class="names"></div>'+modeField(store.get('ws2-mode','blitz'))+boardField()+'<button class="primary wide" id="start-local">Start game</button>'+replace,'setup');
  const names=()=>{
   const n=type==='ai'?1:+$('#setup-count').value,old=$$('[data-name]').map(i=>i.value);
   $('#names').innerHTML=Array.from({length:n},(_,i)=>'<label class="field"><span>'+(type==='ai'?'Your name':'Player '+(i+1))+'</span><input data-name maxlength="20" placeholder="Player '+(i+1)+'" value="'+esc(old[i]||(i===0?store.get('ws2-name',''):''))+'"></label>').join('');
@@ -1059,8 +1081,8 @@ function setup(type){
   if(!dictReady)return toast('The dictionary is still loading.');
   const players=$$('[data-name]').map((el,i)=>({name:el.value.trim()||'Player '+(i+1)}));
   if(type==='ai')players.push({name:'Computer',ai:true});
-  const mode=$('#setup-mode').value;store.set('ws2-mode',mode);local=null;
-  openGame(E.create({type,mode,difficulty:$('#setup-diff')?.value||'medium',players}),{kind:'local'});
+  const mode=$('#setup-mode').value;store.set('ws2-mode',mode);const boardMode=chosenBoard();local=null;
+  openGame(E.create({type,mode,boardMode,difficulty:$('#setup-diff')?.value||'medium',players}),{kind:'local'});
  };
 }
 function resultText(){
@@ -1090,7 +1112,7 @@ function ruleValuesHTML(){
   groups.get(v).push(l==='_'?'Blank':l);
  }
  const rows=[...groups.keys()].sort((a,b)=>a-b).map(v=>'<tr><th scope="row">'+v+'</th><td>'+groups.get(v).join(' ')+'</td></tr>').join('');
- return '<h3>Tile values</h3>'+(g&&(g.rulesVersion||1)===1?'<p>This game started before the tile values changed and keeps its original values.</p>':'')+
+ return '<h3>Tile values</h3>'+(g&&(g.rulesVersion||1)!==E.RULES_VERSION?'<p>This game started before the tile values changed and keeps its original values.</p>':'')+
  '<div class="tile-values-wrap"><table class="tile-values"><thead><tr><th scope="col">Points</th><th scope="col">Tiles</th></tr></thead><tbody>'+rows+'</tbody></table></div>'
  +(groups.size&&g&&(g.rulesVersion||1)===1?'':'');
 }
@@ -1099,7 +1121,7 @@ function ruleBagHTML(){
  const cells=Object.entries(counts).map(([l,n])=>'<div><b>'+(l==='_'?'Blank':l)+'</b><span>'+n+'</span></div>').join('');
  return '<h3>Tile bag — '+total+' tiles</h3><p>'+(g?'This game started with ':'Each new game starts with ')+total+' tiles, including '+counts._+' blanks.'+
  (g?' <span id="rules-bag-left">'+g.bag.length+' remain in this game’s bag.</span>':'')+
- (g&&g.rulesVersion!==3?' This game started before the tile bag changed and keeps its original tile set.':'')+'</p>'+
+ (g&&(g.rulesVersion||1)<3?' This game started before the tile bag changed and keeps its original tile set.':'')+'</p>'+
  '<div class="tile-counts" aria-label="Starting number of each tile">'+cells+'</div>';
 }
 function rules(){
@@ -1111,7 +1133,7 @@ function rules(){
  '<p><b>One straight line.</b> All tiles in one play must be in a single row or a single column, whether you stack them or place them on empty squares.</p>'+
  '<p><b>Limit on covering letters.</b> In one play, you can cover at most '+esc(E.STACK_COVER_FRACTION===.5?'half':Math.round(E.STACK_COVER_FRACTION*100)+'%')+' of the letters in any existing word in a given direction, rounded down, with a minimum of 1. For example, cover at most '+E.coverLimit(3)+' letter'+(E.coverLimit(3)===1?'':'s')+' of a 3-letter word, '+E.coverLimit(4)+' of a 4-letter word, or '+E.coverLimit(6)+' of a 6-letter word. These limits also apply to crossing words.</p>'+
  '<p><b>Stack height.</b> A square can hold at most '+E.MAX_STACK_HEIGHT+' tiles, including the first tile. The computer, Word ideas and online games all follow these stacking rules.</p>'+
- '<p><b>Score.</b> Each tile shows its letter value. Bonus squares double or triple a letter or a whole word. Playing all seven tiles earns 50 extra points. Blanks score zero.</p>'+
+ '<p><b>Score.</b> Each tile shows its letter value. Bonus squares double or triple a letter or a whole word. Random boards also have four purple 4× letter squares, which quadruple a letter. Playing all seven tiles earns 50 extra points. '+(E.valuesFor(screen==='game'?G:null)['_']?'Blanks are worth a flat '+E.valuesFor(screen==='game'?G:null)['_']+' points, whatever letter they represent, including when stacked. Bonus squares apply as normal.':'Blanks score zero.')+'</p>'+
  ruleValuesHTML()+
  ruleBagHTML()+
  '<p><b>Arrange your rack.</b> Slide tiles sideways to spell out a word. Drag a tile upward to place it on the board, or tap a tile and then a square.</p>'+
@@ -1359,9 +1381,9 @@ async function action(a){
  case 'share-score':return share('Word Stacker — '+G.players.map(p=>p.name+': '+p.score).join(' · '),location.origin+location.pathname);
  case 'rematch':{
   const old=G;closeModal();
-  if(old.type==='online'){store.set('ws2-name',old.players[session.index].name);home();onlineModal();createRoom();return;}
+  if(old.type==='online'){store.set('ws2-name',old.players[session.index].name);store.set('ws2-board',old.boardMode||'pinwheel');home();onlineModal();createRoom();return;}
   const players=old.players.map(p=>({name:p.name,ai:p.ai}));if(players.length>1)players.push(players.shift());
-  local=null;return openGame(E.create({type:old.type,mode:old.mode,difficulty:old.difficulty,players}),{kind:'local'});
+  local=null;return openGame(E.create({type:old.type,mode:old.mode,boardMode:old.boardMode||'pinwheel',difficulty:old.difficulty,players}),{kind:'local'});
  }
  case 'update':return updateGame(false);
  case 'check-update':return updateGame(true);

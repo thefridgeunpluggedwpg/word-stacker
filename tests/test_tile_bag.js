@@ -10,7 +10,7 @@ const players=n=>Array.from({length:n},(_,i)=>({name:'P'+i,ai:i>0}));
 for(const type of ['ai','local','online'])for(const mode of ['blitz','quick','standard']){
  for(const n of (type==='local'?[2,3,4]:[2])){
   const g=E.create({type,mode,players:players(n)});
-  assert.equal(g.rulesVersion,3);
+  assert.equal(g.rulesVersion,4);
   assert.deepEqual(counts(g),expected);
   assert.equal(tiles(g).length,132);
   assert.equal(new Set(tiles(g).map(t=>t.id)).size,132);
@@ -22,7 +22,7 @@ for(const type of ['ai','local','online'])for(const mode of ['blitz','quick','st
 const base=E.create({type:'online',mode:'standard',players:players(2)});
 function legacy(version){
  const g=E.clone(base);
- if(version===1){delete g.rulesVersion;delete g.tileValues;}else g.rulesVersion=version;
+ if(version===1){delete g.rulesVersion;delete g.tileValues;}else {g.rulesVersion=version;delete g.tileValues;}
  delete g.tileCounts;
  // Reconstruct a game with the original 100-tile distribution.
  const bag=[];let id=0;

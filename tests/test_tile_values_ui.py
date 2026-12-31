@@ -3,7 +3,7 @@ import sys, os, json
 from playwright.sync_api import sync_playwright
 
 URL=sys.argv[1] if len(sys.argv)>1 else 'http://127.0.0.1:18766/'
-EXPECT=sys.argv[2] if len(sys.argv)>2 else '2.3.7'
+EXPECT=sys.argv[2] if len(sys.argv)>2 else '2.4.0'
 OUT=sys.argv[3] if len(sys.argv)>3 else '/tmp/word-stacker-shots'
 os.makedirs(OUT,exist_ok=True)
 
@@ -40,14 +40,19 @@ with sync_playwright() as p:
    pg.reload();pg.wait_for_function('document.documentElement.dataset.ready==="true"');pg.wait_for_timeout(200)
    if pg.locator('[data-do=ready]').is_visible():pg.locator('[data-do=ready]').tap()
    values=pg.locator('#rack .rack-tile').evaluate_all("""els=>els.map(e=>e.querySelector('.face b').textContent+':'+e.querySelector('.face small').textContent)""")
-   expected=['A:1','U:1','C:3','Z:10','★:','B:3','T:1'] if legacy else ['A:2','U:5','C:4','Z:11','★:','B:4','T:2']
+   expected=['A:1','U:1','C:3','Z:10','★:','B:3','T:1'] if legacy else ['A:0','U:5','C:4','Z:6','★:5','B:4','T:2']
    assert values==expected,values
    if not legacy:pg.screenshot(path=OUT+'/v236-tile-values.png')
    pg.locator('[data-do=menu]').tap();pg.locator('#modal [data-do=rules]').tap()
    table=pg.locator('.tile-values')
    assert table.is_visible()
    text=table.inner_text()
-   assert ('11' in text)==(not legacy),text
+   tiles={}
+   for row in table.locator('tbody tr').all():
+    pts,letters=row.locator('th,td').all_inner_texts()
+    for letter in letters.split():tiles[letter]=int(pts)
+   expected_tiles=pg.evaluate("Object.fromEntries(Object.entries(E.valuesFor(WordStacker.game)))")
+   for l,v in expected_tiles.items():assert tiles['Blank' if l=='_' else l]==v,(l,v,tiles)
    assert pg.locator('.tile-counts>div').count()==27
    actual=pg.locator('.tile-counts>div span').all_inner_texts()
    total=100 if legacy else 132

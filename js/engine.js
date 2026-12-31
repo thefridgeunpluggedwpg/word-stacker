@@ -1,6 +1,6 @@
 'use strict';
 const E=(()=>{
-const ENGINE_VERSION='2.3.7';
+const ENGINE_VERSION='2.4.0';
 const L={A:[9,1],B:[2,3],C:[2,3],D:[4,2],E:[12,1],F:[2,4],G:[3,3],H:[2,4],I:[9,1],J:[1,8],K:[1,5],L:[4,1],M:[2,3],N:[6,1],O:[8,1],P:[2,3],Q:[1,10],R:[6,1],S:[4,1],T:[6,1],U:[4,1],V:[2,4],W:[2,4],X:[1,8],Y:[2,4],Z:[1,10],_:[2,0]};
 const P=Array.from({length:15},()=>Array(15).fill(0));
 const marks={4:[[0,0],[0,7]],3:[[1,1],[2,2],[3,3],[4,4]],2:[[1,5],[1,9],[5,5]],1:[[0,3],[2,6],[3,7],[6,6]]};
@@ -8,42 +8,165 @@ for(const [k,list] of Object.entries(marks))for(const [r,c] of list){
  for(const [a,b] of [[r,c],[c,r]])for(const x of [a,14-a])for(const y of [b,14-b])P[x][y]=+k;
 }
 P[7][7]=3;
+// Board codes: 1 = double letter, 2 = triple letter, 3 = double word,
+// 4 = triple word, 5 = quadruple letter.
+function boardRandom(seed){
+ let s=seed>>>0;
+ return ()=>{
+  s=(s+0x6D2B79F5)>>>0;
+  let t=s;t=Math.imul(t^(t>>>15),t|1);t^=t+Math.imul(t^(t>>>7),t|61);
+  return ((t^(t>>>14))>>>0)/4294967296;
+ };
+}
+const BOARD_PAIRS=(()=>{
+ const out=[];
+ for(let r=0;r<15;r++)for(let c=0;c<15;c++){
+  if(r*15+c<(14-r)*15+(14-c)&&Math.max(Math.abs(r-7),Math.abs(c-7))>=2)
+   out.push([[r,c],[14-r,14-c]]);
+ }
+ return out;
+})();
+
+function generateBoard(seed,plan,structured=false){
+ const next=boardRandom(seed);
+ const p=Array.from({length:15},()=>Array(15).fill(0));p[7][7]=3;
+ const placed=[[7,7,3]];
+ const isWord=k=>k===3||k===4;
+ for(const [kind,target] of plan)for(let n=0;n<target;n++){
+  let best=null,bestScore=-Infinity;
+  for(const pair of BOARD_PAIRS){
+   const [r,c]=pair[0];
+   if(p[r][c])continue;
+   let valid=true,score=0;
+   for(let i=0;i<2&&valid;i++){
+    const [y,x]=pair[i],centre=Math.max(Math.abs(y-7),Math.abs(x-7));
+    if((kind===4||kind===5)&&centre<4){valid=false;break;}
+    let same=8,near=0;
+    const check=(b,a,v)=>{
+     const dr=Math.abs(y-b),dc=Math.abs(x-a),d=Math.max(dr,dc);
+     if(v===kind)same=Math.min(same,Math.hypot(dr,dc));
+     if(d===1){
+      if((kind===4||kind===5)&&(isWord(v)||v===4||v===5))valid=false;
+      if(isWord(kind)&&(v===4||v===5))valid=false;
+      if(dr+dc===1){
+       if(kind===4||kind===5||v===4||v===5)valid=false;
+       near+=12;
+      }else near+=.8;
+     }else if(d===2)near+=.25;
+    };
+    for(const [b,a,v] of placed)check(b,a,v);
+    check(pair[1-i][0],pair[1-i][1],kind);
+    score-=near;
+    score+=Math.min(same,kind===4||kind===5?6:4)*.8;
+    // The standard board follows staggered horizontal bands.
+    if(structured){
+     const yy=i===0?y:14-y,xx=i===0?x:14-x;
+     const band=yy%2===0;
+     if(band)score+=2.2;
+     if((xx+3*(yy>>1))%3===0)score+=1.2;
+    }
+   }
+   if(!valid)continue;
+   score=score/2+next()*(structured?2.5:2.2);
+   if(score>bestScore){bestScore=score;best=pair;}
+  }
+  if(!best)throw new Error('Could not generate a board layout.');
+  for(const [r,c] of best){p[r][c]=kind;placed.push([r,c,kind]);}
+ }
+ return p;
+}
+// Pairs: 10 triple word, 4 quadruple letter, 24 double word,
+// 18 triple letter and 36 double letter = 92 bonus squares + centre.
+const RANDOM_PLAN=[[4,5],[5,2],[3,12],[2,9],[1,18]];
+function randomLayout(seed){return generateBoard(seed,RANDOM_PLAN);}
+
+// Fixed original standard layout: staggered bands around the centre star.
+const DEFAULT_P=[
+ '4..2..3..3..3.1',
+ '.......1...1...',
+ '3..1..4..2..4.3',
+ '.1........1....',
+ '2..3..2..3..2.1',
+ '.......1...1...',
+ '4..1.1...2..3.1',
+ '.......3.......',
+ '1.3..2...1.1..4',
+ '...1...1.......',
+ '1.2..3..2..3..2',
+ '....1........1.',
+ '3.4..2..4..1..3',
+ '...1...1.......',
+ '1.3..3..3..2..4',
+].map(row=>[...row].map(c=>c==='.'?0:+c));
+
+const layoutCache=new Map();
+function boardError(g){
+ if(!g||g.boardMode===undefined)return '';
+ if(g.boardMode==='pinwheel')return '';
+ if(g.boardMode==='random'){
+  if(!Number.isInteger(g.boardSeed)||g.boardSeed<0||g.boardSeed>4294967295)return 'The received random board is invalid.';
+  if(g.boardVersion!==undefined&&g.boardVersion!==1)return 'This game uses a different board. Update the app before playing.';
+  return '';
+ }
+ return 'This game uses a different board. Update the app before playing.';
+}
+function layoutFor(g){
+ if(!g)return DEFAULT_P;
+ // Existing games have no board mode and retain the board they started with.
+ if(g.boardMode===undefined)return P;
+ const error=boardError(g);if(error)throw new Error(error);
+ if(g.boardMode==='pinwheel')return DEFAULT_P;
+ const key=g.boardSeed;
+ if(!layoutCache.has(key)){
+  if(layoutCache.size>=16)layoutCache.delete(layoutCache.keys().next().value);
+  layoutCache.set(key,randomLayout(key));
+ }
+ return layoutCache.get(key);
+}
+
 let words=new Set(),trie=null;
 const clone=x=>JSON.parse(JSON.stringify(x));
 function rand(){const a=new Uint32Array(1);crypto.getRandomValues(a);return a[0]/4294967296;}
 function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(rand()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
 function setWords(list){words=new Set(list.map(w=>w.trim().toUpperCase()).filter(w=>w.length>=2));trie=null;}
-const RULES_VERSION=3;
+const RULES_VERSION=4;
 const OLD_VALUES=Object.fromEntries(Object.entries(L).map(([l,d])=>[l,l==='_'?0:d[1]]));
 const NEW_VALUES=Object.fromEntries(Object.entries(OLD_VALUES).map(([l,v])=>[
  l,l==='_'?0:l==='U'?5:'AEIO'.includes(l)?2:v+1
 ]));
+const BLANK_VALUES={...NEW_VALUES,A:0,E:0,Z:6,Q:6,J:5,_:5};
 const OLD_COUNTS=Object.fromEntries(Object.entries(L).map(([l,d])=>[l,d[0]]));
 const NEW_COUNTS={A:10,B:3,C:3,D:5,E:13,F:4,G:4,H:4,I:10,J:3,K:2,L:5,M:3,N:7,O:9,P:3,Q:2,R:7,S:5,T:7,U:5,V:3,W:3,X:2,Y:5,Z:2,_:3};
 function countsFor(g){
- if(!g||g.rulesVersion===3)return NEW_COUNTS;
+ if(!g||g.rulesVersion===3||g.rulesVersion===4)return NEW_COUNTS;
  if(g.rulesVersion===undefined||g.rulesVersion===1||g.rulesVersion===2)return OLD_COUNTS;
  throw new Error('This game uses a different tile bag. Update the app before playing.');
 }
 function bagSize(g){return Object.values(countsFor(g)).reduce((a,b)=>a+b,0);}
 function valuesFor(g){
- if(!g)return NEW_VALUES;
+ if(!g)return BLANK_VALUES;
  if(g.rulesVersion===undefined||g.rulesVersion===1)return OLD_VALUES;
- if(g.rulesVersion===2||g.rulesVersion===3){
+ if(g.rulesVersion===2||g.rulesVersion===3||g.rulesVersion===4){
+  const canonical=g.rulesVersion===4?BLANK_VALUES:NEW_VALUES;
   const stored=g.tileValues;
-  if(stored&&Object.keys(NEW_VALUES).every(l=>stored[l]===NEW_VALUES[l]))return stored;
-  return NEW_VALUES;
+  if(stored&&Object.keys(canonical).every(l=>stored[l]===canonical[l]))return stored;
+  return canonical;
  }
  throw new Error('This game uses different tile values. Update the app before playing.');
 }
 function rulesError(g){
  if(!g)return '';
+ if(boardError(g))return boardError(g);
  const v=g.rulesVersion;
- if(v!==undefined&&v!==1&&v!==2&&v!==3)return 'This game uses different tile values. Update the app before playing.';
- if((v===2||v===3)&&g.tileValues&&Object.keys(NEW_VALUES).some(l=>g.tileValues[l]!==NEW_VALUES[l]))return 'This game uses different tile values. Update the app before playing.';
+ if(v!==undefined&&![1,2,3,4].includes(v))return 'This game uses different tile values. Update the app before playing.';
+ const canonical=v===4?BLANK_VALUES:NEW_VALUES;
+ if((v===2||v===3||v===4)&&g.tileValues&&Object.keys(canonical).some(l=>g.tileValues[l]!==canonical[l]))return 'This game uses different tile values. Update the app before playing.';
  return '';
 }
-const value=(t,g)=>t.l==='_'||t.b?0:((g===undefined?NEW_VALUES:valuesFor(g))[t.l]||0);
+const value=(t,g)=>{
+ const values=g===undefined?BLANK_VALUES:valuesFor(g);
+ return values[(t.l==='_'||t.b)?'_':t.l]||0;
+};
 function draw(g,p){while(g.players[p].rack.length<7&&g.bag.length)g.players[p].rack.push(g.bag.pop());}
 function create(opts){
  const bag=[];let id=0;for(const [l,n] of Object.entries(NEW_COUNTS))for(let i=0;i<n;i++)bag.push({id:id++,l});
@@ -52,7 +175,13 @@ function create(opts){
  mode:opts.mode||'blitz',target:opts.mode==='standard'?0:opts.mode==='quick'?200:100,difficulty:opts.difficulty||'medium',
  players:opts.players.map(p=>({name:String(p.name||'Player').slice(0,20),ai:!!p.ai,rack:[],score:0,...(p.token?{token:p.token}:{})})),
  board:Array.from({length:15},()=>Array.from({length:15},()=>[])),bag,turn:0,first:true,scoreless:0,final:null,sudden:null,history:[],ended:false,waiting:!!opts.waiting,updated:Date.now()};
- g.rulesVersion=RULES_VERSION;g.tileValues={...NEW_VALUES};g.tileCounts={...NEW_COUNTS};
+ g.rulesVersion=RULES_VERSION;g.tileValues={...BLANK_VALUES};g.tileCounts={...NEW_COUNTS};
+ if(opts.boardMode==='random'){
+  const a=new Uint32Array(1);crypto.getRandomValues(a);
+  g.boardMode='random';g.boardSeed=opts.boardSeed===undefined?a[0]:opts.boardSeed;g.boardVersion=1;
+ }else if(opts.boardMode===undefined||opts.boardMode==='pinwheel')g.boardMode='pinwheel';
+ else throw new Error('Unknown board type.');
+ if(boardError(g))throw new Error(boardError(g));
  g.players.forEach((_,i)=>draw(g,i));return g;
 }
 const inside=(r,c)=>r>=0&&r<15&&c>=0&&c<15;
@@ -69,10 +198,10 @@ function collect(g,pending){
  return [...found.values()];
 }
 function score(ws,n,g){
- const values=valuesFor(g);
+ const values=valuesFor(g),layout=layoutFor(g);
  let total=0;const breakdown=ws.map(w=>{
  let sum=0,mul=1;
- for(const c of w.cells){let v=c.b?0:values[c.l];if(c.fresh){const p=P[c.r][c.c];if(p===1)v*=2;if(p===2)v*=3;if(p===3)mul*=2;if(p===4)mul*=3;}sum+=v;}
+ for(const c of w.cells){let v=(c.b||c.l==='_')?values._:values[c.l];if(c.fresh){const p=layout[c.r][c.c];if(p===1)v*=2;if(p===2)v*=3;if(p===3)mul*=2;if(p===4)mul*=3;if(p===5)v*=4;}sum+=v;}
  total+=sum*mul;return {word:w.word,score:sum*mul};});
  const bingo=n===7;if(bingo)total+=50;return {total,breakdown,bingo};
 }
@@ -133,6 +262,7 @@ function stackingError(g,pending){
 function incomingStackingError(prev,next){
  if(next&&rulesError(next))return rulesError(next);
  if(prev&&next&&(prev.rulesVersion||1)!==(next.rulesVersion||1))return 'The received game changed its tile values or tile bag.';
+ if(prev&&next&&(prev.boardMode!==next.boardMode||prev.boardSeed!==next.boardSeed||prev.boardVersion!==next.boardVersion))return 'The received game changed its bonus squares.';
  if(!prev||!next||!Array.isArray(next.board)||next.board.length!==15)return 'The received board is invalid.';
  for(let r=0;r<15;r++){
   if(!Array.isArray(next.board[r])||next.board[r].length!==15)return 'The received board is invalid.';
@@ -372,9 +502,12 @@ function chooseAI(g,player){
  if(!all.length)return g.bag.length>=7?{type:'swap',ids:g.players[player].rack.map(t=>t.id)}:{type:'pass'};
  const nice=all.filter(m=>m.words.every(w=>!common.has(w)));
  let a=d!=='hard'&&nice.length?nice:all;
- // Discourage spending a blank for very few points.
- const noCheapBlank=a.filter(m=>m.score>=18||!m.moves.some(x=>g.players[player].rack.find(t=>t.id===x.id)?.l==='_'));
- if(noCheapBlank.length)a=noCheapBlank;
+ // Earlier rules discouraged spending a zero-point blank. Scored blanks are
+ // evaluated like other tiles, using the points they actually earn.
+ if(!valuesFor(g)._){
+  const noCheapBlank=a.filter(m=>m.score>=18||!m.moves.some(x=>g.players[player].rack.find(t=>t.id===x.id)?.l==='_'));
+  if(noCheapBlank.length)a=noCheapBlank;
+ }
  let pool;
  if(d==='easy'){pool=a.filter(m=>m.score<=Math.max(10,a[0].score*.45));if(!pool.length)pool=a.slice(-1);pool=pool.slice(0,12);}
  else if(d==='medium'){const lo=Math.floor(a.length*.15),hi=Math.max(lo+1,Math.ceil(a.length*.4));pool=a.slice(lo,hi);}
@@ -382,5 +515,5 @@ function chooseAI(g,player){
  const m=pool[Math.floor(Math.random()*pool.length)];
  return {type:'play',moves:m.moves};
 }
-return {VERSION:ENGINE_VERSION,RULES_VERSION,valuesFor,countsFor,bagSize,lineError,L,P,STACK_COVER_FRACTION,MAX_STACK_HEIGHT,coverLimit,stackingError,incomingStackingError,create,apply,validate,collect,score,setWords,value,top,findMoves,chooseAI,shuffle,clone,has:w=>words.has(w),count:()=>words.size};
+return {VERSION:ENGINE_VERSION,RULES_VERSION,valuesFor,countsFor,bagSize,layoutFor,DEFAULT_P,lineError,L,P,STACK_COVER_FRACTION,MAX_STACK_HEIGHT,coverLimit,stackingError,incomingStackingError,create,apply,validate,collect,score,setWords,value,top,findMoves,chooseAI,shuffle,clone,has:w=>words.has(w),count:()=>words.size};
 })();
