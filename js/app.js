@@ -1,6 +1,6 @@
 'use strict';
 (()=>{
-const VERSION='2.4.0',CHANNEL='live';
+const VERSION='2.4.1',CHANNEL='live';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={
@@ -161,6 +161,7 @@ function save(){
   rooms=rooms.slice(0,12);store.set('ws2-rooms',rooms);
  }
  store.set('ws2-active',{kind:session.kind,code:session.code});
+ checkTurnAlerts();
 }
 function canAct(){return !!G&&dictReady&&!busy&&!playback&&!G.ended&&!G.waiting&&!handoff&&!G.players[G.turn].ai&&(session.kind!=='online'||G.turn===session.index);}
 function viewer(){return session.kind==='online'?session.index:G.turn;}
@@ -182,6 +183,7 @@ function openGame(g,s,draft=[],returned=false){
  handoff=s.kind==='local'&&g.type==='local'&&!g.ended&&(returned||!!local?.handoff && local.game.id===g.id);
  pending=restore(draft);selected=null;rackEls.clear();
  setScreen('game');View.setFlat(opts.flat);View.reset(false);watch();
+ if(s.kind==='online')closeTurnNotification(s.code);
  $('#return-note').hidden=true;
  if(returned){
   const n=$('#return-note');
@@ -193,6 +195,7 @@ function openGame(g,s,draft=[],returned=false){
  if(s.kind==='online'&&!returningOnline)markSeen(g);
  render();save();Sound.start();scheduleAI();
  if(session.kind==='online'){
+  refreshAlertSubscriptions();
   const missed=unseenOnline();
   if(missed){markSeen();animatePlay(missed,false,true);}
   else markSeen();
@@ -263,6 +266,7 @@ function renderHome(){
  c.textContent=local?.game.type==='ai'?'Continue against the computer':'Continue pass and play';
  const box=$('#saved-games');box.hidden=false;
  let html='<div class="saved-heading"><h2>Your online games</h2></div>';
+ if(rooms.some(r=>!r.game.ended)&&!alertsEnabled())html+=alertControlsHTML();
  if(rooms.length){
   const sorted=rooms.slice().sort((a,b)=>(b.game.updated||0)-(a.game.updated||0));
   html+='<div class="room-list">'+sorted.map(r=>{
@@ -271,7 +275,7 @@ function renderHome(){
    const status=g.ended?'Finished':g.waiting?'Waiting':mine?'Your turn':'Their turn';
    const name=roomName(r);
    return '<div class="room-slot"><span class="room-remove-hint" aria-hidden="true">Remove</span>'+
-    '<button type="button" class="room-entry is-'+state+'" data-room="'+esc(r.code)+'" aria-describedby="room-help" aria-keyshortcuts="Delete">'+
+    '<button type="button" class="room-entry is-'+state+(alertState[r.code+':'+g.id]?.unread?' has-new-turn':'')+'" data-room="'+esc(r.code)+'" aria-describedby="room-help" aria-keyshortcuts="Delete">'+
     '<span class="room-top"><span class="room-ticket">ROOM '+esc(r.code)+'</span><span class="room-status">'+status+'</span></span>'+
     '<span class="room-main">'+miniBoard(g)+
       '<span class="room-info"><span class="room-kind">'+(g.waiting?'Invitation':'Playing against')+'</span><strong>'+esc(name)+'</strong></span>'+
@@ -297,17 +301,12 @@ function askRemoveRoom(code){
   'Remove '+esc(label)+(g.waiting?'':' (room '+esc(code)+')')+' from this device? This removes your saved copy and any unplayed tiles. It does not end the game for the other player.',
   'Remove game',()=>{
    rooms=rooms.filter(x=>!(x.code===code&&x.game.id===id));
-   store.set('ws2-rooms',rooms);renderHome();toast('Game removed from this device.');
+   store.set('ws2-rooms',rooms);checkTurnAlerts();refreshAlertSubscriptions();renderHome();toast('Game removed from this device.');
   });
 }
 async function refreshHome(){
- await Promise.all(rooms.filter(r=>!r.game.ended).slice(0,3).map(async r=>{
-  try{
-   let g=await Net.load(r.code);if(g?.waiting)g=mergeGuest(g,await Net.guest(r.code));
-   if(g&&screen==='home')r.game=Net.newer(g,r.game);
-  }catch{}
- }));
- if(screen==='home'){store.set('ws2-rooms',rooms);renderHome();}
+ await pollAlertRooms();
+ if(screen==='home')renderHome();
 }
 
 function tileHTML(t){
@@ -916,7 +915,7 @@ function receive(s,force=false){
  else if(G.ended&&!prev.ended)showResult();
 }
 async function sync(){
- if(!G||session?.kind!=='online'||syncing||busy||document.hidden)return;
+ if(!G||session?.kind!=='online'||syncing||busy)return;
  const gen=generation,code=session.code;syncing=true;
  try{
   let s=await Net.load(code);
@@ -954,7 +953,7 @@ function onlineModal(invite=''){
  '<label class="field"><span>Your name</span><input id="online-name" maxlength="20" autocomplete="given-name" placeholder="Enter your name" value="'+esc(store.get('ws2-name',''))+'"></label>'+
  '<div class="online-grid"><section class="online-part"><h3>Start a game</h3>'+modeField('blitz')+boardField()+'<button class="primary wide" id="create-room">Create room</button></section>'+
  '<section class="online-part"><h3>Join a friend</h3><label class="field"><span>Room code</span><input id="join-code" class="code-input" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC234" value="'+esc(invite)+'"></label><button class="secondary wide" id="join-room">Join room</button></section></div>'+
- '<p id="online-status" class="form-status" role="status"></p><p class="fine">Both players use the same room code. You can close the app and take your next turn hours later.</p>','online');
+ '<p id="online-status" class="form-status" role="status"></p>'+alertControlsHTML()+'<p class="fine">Both players use the same room code. You can close the app and take your next turn hours later.</p>','online');
  $('#create-room').onclick=createRoom;$('#join-room').onclick=joinRoom;
 }
 function playerName(){const n=$('#online-name').value.trim()||'Player';store.set('ws2-name',n);return n;}
@@ -1001,6 +1000,7 @@ function showRoom(){
  const code=session.code,url=location.origin+location.pathname+'?room='+code;
  openModal('Your game room','<p class="room-board"><b>'+(G.boardMode==='random'?'Random board':'Standard board')+'</b> · Both players should use the latest version of Word Stacker.</p>'+
  '<div class="room-code">'+esc(code)+'</div><p>'+(G.waiting?'Your friend can enter this code under <b>Play on two phones</b>.':'You are playing with <b>'+esc(G.players[1-session.index].name)+'</b>.')+'</p>'+
+ alertControlsHTML()+
  '<div class="stack"><button class="primary" id="share-invite">Share invitation</button><button class="secondary" id="copy-code">Copy room code</button><button class="secondary" data-do="close">Back to board</button></div>'+
  '<p class="fine">Return to this game by reopening the app on the same device.</p>','room');
  $('#share-invite').onclick=()=>share('Play Word Stacker with me. Room code: '+code,url);
@@ -1161,6 +1161,7 @@ function options(){
  '<label class="check"><input type="checkbox" id="opt-vibrate" '+(opts.vibrate?'checked':'')+'> Vibration</label>'+
  '<label class="check"><input type="checkbox" id="opt-flat" '+(opts.flat?'checked':'')+'> Keep the board in flat view</label>'+
  '<label class="check"><input type="checkbox" id="opt-reverse-twist" '+(opts.reverseTwist===true?'checked':'')+'> Reverse twist</label>'+
+ alertControlsHTML()+
  '<div class="stack modal-gap"><button class="secondary" data-do="install">Install on this device</button><button class="secondary" data-do="check-update">Check for updates</button></div>'+
  '<p class="fine" id="version-info">App: '+versionText()+'<br>Game rules engine: v'+esc(E.VERSION||'unknown')+'</p>'+
  (E.VERSION!==VERSION?'<p role="alert">These versions do not match. Check for updates before playing.</p>':''),'options');
@@ -1505,6 +1506,259 @@ document.addEventListener('pointerout',e=>{
  }
 });
 
+// System notifications for online turns. The page must remain alive until a
+// separate push service is available.
+const ALERT_KEY='ws2-turn-alert-state';
+let alertState=store.get(ALERT_KEY,{});
+if(!alertState||typeof alertState!=='object'||Array.isArray(alertState))alertState={};
+let alertsReady=false,alertPolling=false,alertTimer=null,alertWorker=null,lastBadge=null;
+const alertBusy=new Set();
+
+function notificationSupport(){return 'Notification' in window&&'serviceWorker' in navigator;}
+function alertsEnabled(){
+ return opts.turnAlerts===true&&notificationSupport()&&Notification.permission==='granted';
+}
+function myOnlineTurn(r){
+ const g=r?.game;
+ return !!g&&!g.ended&&!g.waiting&&g.turn===r.index;
+}
+function viewingRoom(code){
+ return !document.hidden&&screen==='game'&&session?.kind==='online'&&session.code===code;
+}
+function turnSignature(g){
+ return JSON.stringify([!!g.waiting,!!g.ended,g.turn,g.history.length]);
+}
+async function notificationRegistration(){
+ if(!('serviceWorker' in navigator))return null;
+ try{
+  const reg=swReg||await navigator.serviceWorker.getRegistration('./');
+  return reg?.active?reg:null;
+ }catch{return null;}
+}
+async function closeTurnNotification(code){
+ try{
+  const reg=await notificationRegistration();
+  if(reg)for(const n of await reg.getNotifications({tag:'word-stacker-turn-'+code}))n.close();
+ }catch{}
+}
+function updateTurnBadge(force=false){
+ const count=rooms.filter(myOnlineTurn).length;
+ if(!force&&lastBadge===count)return;
+ lastBadge=count;
+ try{
+  const p=count&&navigator.setAppBadge?navigator.setAppBadge(count):!count&&navigator.clearAppBadge?navigator.clearAppBadge():navigator.setAppBadge?navigator.setAppBadge(count):null;
+  if(p&&p.catch)p.catch(()=>{});
+ }catch{}
+}
+function saveAlertState(){
+ try{localStorage.setItem(ALERT_KEY,JSON.stringify(alertState));}catch{}
+}
+function checkTurnAlerts(){
+ if(!alertsReady)return;
+ updateTurnBadge();
+ try{const saved=JSON.parse(localStorage.getItem(ALERT_KEY)||'null');if(saved&&typeof saved==='object')alertState=saved;}catch{}
+ const kept={};let changed=false;
+ for(const r of rooms){
+  const g=r.game;if(!g)continue;
+  const key=r.code+':'+g.id,old=alertState[key],sig=turnSignature(g);
+  const next={sig,history:g.history.length,waiting:!!g.waiting,unread:!!old?.unread};
+  if(old&&old.sig===sig){
+   if(viewingRoom(r.code))next.unread=false;
+   kept[key]=next;
+   if(next.unread!==!!old.unread)changed=true;
+   continue;
+  }
+  changed=true;
+  kept[key]=next;
+  if(!old)continue; // First sight of a game establishes its starting point.
+  const events=g.history.slice(Math.min(old.history||0,g.history.length));
+  const opponent=[...events].reverse().find(h=>h.player!==undefined&&h.player!==r.index);
+  const joined=old.waiting&&!g.waiting;
+  const name=roomName(r);
+  let title='',body='';
+  if(myOnlineTurn(r)&&(opponent||joined)){
+   title='Your turn vs '+name;
+   if(opponent){
+    const words=(opponent.words||[]).map(w=>w.word).filter(Boolean).join(', ');
+    body=opponent.type==='play'?name+' played '+(words||'a word')+' for '+(opponent.score||0)+' points.':
+     name+(opponent.type==='swap'?' swapped tiles.':' passed.');
+   }else body=name+' joined the game.';
+  }else if(g.ended&&opponent){
+   title='Game finished vs '+name;
+   body=name+' made the final move. Tap to see the result.';
+  }
+  if(!title){
+   next.unread=false;
+   if(old.unread||!myOnlineTurn(r))closeTurnNotification(r.code);
+  }else if(viewingRoom(r.code)){
+   next.unread=false;
+  }else{
+   next.unread=true;
+   sendTurnNotification(r.code,g.id,title,body);
+  }
+ }
+ if(Object.keys(alertState).length!==Object.keys(kept).length)changed=true;
+ const removed=Object.keys(alertState).filter(k=>!Object.prototype.hasOwnProperty.call(kept,k));
+ for(const k of removed)closeTurnNotification(k.split(':')[0]);
+ alertState=kept;
+ if(changed)saveAlertState();
+}
+async function sendTurnNotification(code,id,title,body){
+ if(!alertsEnabled())return;
+ try{
+  const reg=await notificationRegistration();
+  if(!reg)return;
+  const options={
+   body,tag:'word-stacker-turn-'+code,renotify:true,
+   icon:new URL('./icons/icon-192.png',location.href).href,
+   badge:new URL('./icons/favicon-32.png',location.href).href,
+   data:{code,id},
+   silent:!!opts.muted&&!opts.vibrate,
+   ...(!opts.muted||opts.vibrate?{vibrate:opts.vibrate?[180,80,180]:[]}:{})
+  };
+  if(options.silent)delete options.vibrate;
+  await reg.showNotification(title,options);
+ }catch{}
+}
+function refreshAlertSubscriptions(){
+ if(!alertsReady||typeof Net.watchRooms!=='function')return;
+ const codes=rooms.filter(r=>r.game&&!r.game.ended).map(r=>r.code);
+ Net.watchRooms(codes,receiveAlertUpdate);
+}
+async function receiveAlertUpdate(code,s,guest){
+ const r=rooms.find(x=>x.code===code);
+ if(!r||!r.game)return;
+ if(screen==='game'&&session?.kind==='online'&&session.code===code){
+  if(s)receive(s);
+  if(guest)applyGuest(guest);
+  checkTurnAlerts();
+  return;
+ }
+ try{
+  if(guest){
+   if(!r.game.waiting)return;
+   s=mergeGuest(r.game,guest);
+  }
+  if(!s||s.id!==r.game.id)return;
+  const next=Net.newer(r.game,s);
+  if(next!==r.game){
+   const issue=E.incomingStackingError(r.game,next);
+   if(issue)return;
+   r.game=next;
+   store.set('ws2-rooms',rooms);
+   checkTurnAlerts();
+   if(screen==='home')renderHome();
+   if(next.ended)refreshAlertSubscriptions();
+  }
+ }catch{}
+}
+async function pollAlertRooms(){
+ refreshAlertSubscriptions();
+ if(alertPolling)return;
+ alertPolling=true;
+ try{
+  const active=rooms.filter(r=>r.game&&!r.game.ended).map(r=>({code:r.code,id:r.game.id}));
+  let index=0;
+  const worker=async()=>{
+   while(index<active.length){
+    const item=active[index++];
+    if(screen==='game'&&session?.kind==='online'&&session.code===item.code)continue;
+    try{
+     let s=await Net.load(item.code,false);
+     const r=rooms.find(x=>x.code===item.code&&x.game.id===item.id);
+     if(!r||!s)continue;
+     if(s.waiting||r.game.waiting){
+      const guest=await Net.guest(item.code);
+      if(s.waiting)s=mergeGuest(s,guest);
+     }
+     await receiveAlertUpdate(item.code,s,null);
+    }catch{}
+   }
+  };
+  await Promise.all([worker(),worker()]);
+ }finally{alertPolling=false;}
+}
+function alertControlsHTML(){
+ let text='Get a notification on your device when an opponent plays and it is your turn.',button='';
+ if(!notificationSupport()){
+  const ios=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  text=ios?'On iPhone or iPad, add Word Stacker to your Home Screen and open it from that icon to turn on turn alerts (iOS 16.4 or later).':'This browser does not support system notifications.';
+ }else if(Notification.permission==='denied'){
+  text='Notifications are blocked. Allow notifications for Word Stacker in your browser or device settings, then return here.';
+ }else if(alertsEnabled()){
+  text='Turn alerts are on. You will get a system notification while Word Stacker is still running, even in the background. They stop if the app is fully closed or suspended.';
+  button='<button type="button" class="link turn-alert-disable" data-turn-alert="disable">Turn off turn alerts</button>';
+ }else button='<button type="button" class="secondary turn-alert-enable" data-turn-alert="enable">Turn on turn alerts</button>';
+ return '<div class="turn-alert-controls"><p>'+text+'</p>'+button+'</div>';
+}
+function rerenderAlertControls(){
+ for(const el of $$('.turn-alert-controls')){
+  const t=document.createElement('template');t.innerHTML=alertControlsHTML();el.replaceWith(t.content.firstElementChild);
+ }
+}
+document.addEventListener('click',async e=>{
+ const b=e.target.closest('[data-turn-alert]');
+ if(!b)return;
+ if(b.dataset.turnAlert==='disable'){
+  opts={...store.get('ws2-options',{}),...opts,turnAlerts:false};
+  saveOpts();
+  for(const r of rooms)closeTurnNotification(r.code);
+  rerenderAlertControls();return;
+ }
+ if(!notificationSupport())return;
+ try{
+  b.disabled=true;
+  const permission=Notification.permission==='granted'?'granted':await Notification.requestPermission();
+  opts.turnAlerts=permission==='granted';saveOpts();
+  updateTurnBadge(true);
+ }catch{}
+ rerenderAlertControls();
+});
+function openAlertGame(code){
+ if(!alertsReady)return;
+ const r=rooms.find(x=>x.code===code);
+ if(!r)return;
+ closeTurnNotification(code);
+ if(screen==='game'&&session?.kind==='online'&&session.code===code){
+  closeModal();sync();checkTurnAlerts();return;
+ }
+ if(busy){setTimeout(()=>openAlertGame(code),500);return;}
+ if(G&&session)save();
+ resume(code);
+ checkTurnAlerts();
+}
+if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{
+ if(e.data?.type==='OPEN_TURN_GAME'&&typeof e.data.code==='string')openAlertGame(e.data.code);
+});
+function startTurnAlerts(){
+ alertsReady=true;
+ checkTurnAlerts();updateTurnBadge(true);
+ let lastPoll=Date.now();
+ const tick=()=>{
+  refreshAlertSubscriptions();
+  const now=Date.now();
+  if(now-lastPoll>=12000){lastPoll=now;pollAlertRooms();}
+  if(document.hidden)sync();
+ };
+ try{
+  alertWorker=new Worker('./js/turn-timer.js?v='+VERSION);
+  alertWorker.onmessage=tick;
+  alertWorker.onerror=()=>{
+   alertWorker?.terminate();alertWorker=null;
+   if(!alertTimer)alertTimer=setInterval(tick,5000);
+  };
+ }catch{alertTimer=setInterval(tick,5000);}
+ refreshAlertSubscriptions();pollAlertRooms();
+}
+document.addEventListener('visibilitychange',()=>{
+ if(!alertsReady)return;
+ if(!document.hidden&&screen==='game'&&session?.kind==='online')closeTurnNotification(session.code);
+ checkTurnAlerts();rerenderAlertControls();refreshAlertSubscriptions();
+ if(document.hidden)sync();else pollAlertRooms();
+});
+window.addEventListener('pageshow',()=>{if(alertsReady){refreshAlertSubscriptions();pollAlertRooms();updateTurnBadge(true);}});
+window.addEventListener('online',()=>{if(alertsReady)pollAlertRooms();});
+
 async function boot(){
  $$('.version').forEach(e=>e.textContent=versionText());
  if(E.VERSION!==VERSION)showUpdate();
@@ -1522,6 +1776,7 @@ async function boot(){
  else if(active?.kind==='local'&&local&&!local.game.ended)openGame(local.game,{kind:'local'},local.draft||[],true);
  if(screen==='home')refreshHome();
  document.documentElement.dataset.ready='true';
+ startTurnAlerts();
 }
 window.addEventListener('pagehide',save);
 document.addEventListener('visibilitychange',async()=>{

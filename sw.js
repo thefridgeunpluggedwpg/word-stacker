@@ -1,9 +1,9 @@
 'use strict';
-const RELEASE='2.4.0';
+const RELEASE='2.4.1';
 const CACHE='word-stacker-v'+RELEASE;
-const BASE_ASSETS=['./','./index.html','./icons/favicon.ico','./icons/favicon-32.png','./assets/fonts/titan-one.woff2','./assets/share-v21.png','./assets/logo.png','./style.css','./manifest.webmanifest','./vendor/three.min.js','./js/engine.js','./js/net.js','./js/view.js','./js/app.js','./js/ai-worker.js','./assets/data/dictionary.txt','./assets/fonts/onest.woff2','./assets/fonts/zilla-bold.woff2','./icons/apple-touch-icon.png','./icons/icon-192.png','./icons/icon-512.png','./icons/icon-maskable-512.png',
+const BASE_ASSETS=['./','./index.html','./icons/favicon.ico','./icons/favicon-32.png','./assets/fonts/titan-one.woff2','./assets/share-v21.png','./assets/logo.png','./style.css','./manifest.webmanifest','./vendor/three.min.js','./js/engine.js','./js/net.js','./js/view.js','./js/app.js','./js/ai-worker.js','./js/turn-timer.js','./assets/data/dictionary.txt','./assets/fonts/onest.woff2','./assets/fonts/zilla-bold.woff2','./icons/apple-touch-icon.png','./icons/icon-192.png','./icons/icon-512.png','./icons/icon-maskable-512.png',
 ...['pick-1','pick-2','pick-3','place-1','place-2','stack-1','stack-2','paper-1','paper-2','paper-3','invalid-1','bell-1','bell-2','bell-3'].map(n=>'./assets/sfx/'+n+'.mp3')];
-const CODE=new Set(['./style.css','./vendor/three.min.js','./js/engine.js','./js/net.js','./js/view.js','./js/app.js','./js/ai-worker.js']);
+const CODE=new Set(['./style.css','./vendor/three.min.js','./js/engine.js','./js/net.js','./js/view.js','./js/app.js','./js/ai-worker.js','./js/turn-timer.js']);
 const ASSETS=BASE_ASSETS.map(u=>CODE.has(u)?u+'?v='+RELEASE:u);
 self.addEventListener('install',e=>e.waitUntil((async()=>{
  const c=await caches.open(CACHE);
@@ -50,5 +50,24 @@ self.addEventListener('fetch',e=>{
   const res=await fetch(req);
   if(res.ok&&res.status===200&&res.type==='basic')await cache.put(url.origin+url.pathname,res.clone());
   return res;
+ })());
+});
+
+self.addEventListener('notificationclick',e=>{
+ e.notification.close();
+ const code=e.notification.data?.code;
+ if(typeof code!=='string')return;
+ e.waitUntil((async()=>{
+  const scope=self.registration.scope;
+  const list=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+  const own=list.filter(c=>c.url.startsWith(scope));
+  const client=own.find(c=>c.focused)||own.find(c=>c.visibilityState==='visible')||own[0];
+  if(client){
+   try{await client.focus();}catch{}
+   client.postMessage({type:'OPEN_TURN_GAME',code});
+   return;
+  }
+  const url=new URL(scope);url.searchParams.set('room',code);
+  await self.clients.openWindow(url.href);
  })());
 });
