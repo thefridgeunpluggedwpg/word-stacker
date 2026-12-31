@@ -1,6 +1,6 @@
 'use strict';
 const E=(()=>{
-const ENGINE_VERSION='2.3.5';
+const ENGINE_VERSION='2.3.6';
 const L={A:[9,1],B:[2,3],C:[2,3],D:[4,2],E:[12,1],F:[2,4],G:[3,3],H:[2,4],I:[9,1],J:[1,8],K:[1,5],L:[4,1],M:[2,3],N:[6,1],O:[8,1],P:[2,3],Q:[1,10],R:[6,1],S:[4,1],T:[6,1],U:[4,1],V:[2,4],W:[2,4],X:[1,8],Y:[2,4],Z:[1,10],_:[2,0]};
 const P=Array.from({length:15},()=>Array(15).fill(0));
 const marks={4:[[0,0],[0,7]],3:[[1,1],[2,2],[3,3],[4,4]],2:[[1,5],[1,9],[5,5]],1:[[0,3],[2,6],[3,7],[6,6]]};
@@ -13,7 +13,29 @@ const clone=x=>JSON.parse(JSON.stringify(x));
 function rand(){const a=new Uint32Array(1);crypto.getRandomValues(a);return a[0]/4294967296;}
 function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(rand()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
 function setWords(list){words=new Set(list.map(w=>w.trim().toUpperCase()).filter(w=>w.length>=2));trie=null;}
-const value=t=>t.l==='_'||t.b?0:(L[t.l]?.[1]||0);
+const RULES_VERSION=2;
+const OLD_VALUES=Object.fromEntries(Object.entries(L).map(([l,d])=>[l,l==='_'?0:d[1]]));
+const NEW_VALUES=Object.fromEntries(Object.entries(OLD_VALUES).map(([l,v])=>[
+ l,l==='_'?0:l==='U'?5:'AEIO'.includes(l)?2:v+1
+]));
+function valuesFor(g){
+ if(!g)return NEW_VALUES;
+ if(g.rulesVersion===undefined||g.rulesVersion===1)return OLD_VALUES;
+ if(g.rulesVersion===2){
+  const stored=g.tileValues;
+  if(stored&&Object.keys(NEW_VALUES).every(l=>stored[l]===NEW_VALUES[l]))return stored;
+  return NEW_VALUES;
+ }
+ throw new Error('This game uses different tile values. Update the app before playing.');
+}
+function rulesError(g){
+ if(!g)return '';
+ const v=g.rulesVersion;
+ if(v!==undefined&&v!==1&&v!==2)return 'This game uses different tile values. Update the app before playing.';
+ if(v===2&&g.tileValues&&Object.keys(NEW_VALUES).some(l=>g.tileValues[l]!==NEW_VALUES[l]))return 'This game uses different tile values. Update the app before playing.';
+ return '';
+}
+const value=(t,g)=>t.l==='_'||t.b?0:((g===undefined?NEW_VALUES:valuesFor(g))[t.l]||0);
 function draw(g,p){while(g.players[p].rack.length<7&&g.bag.length)g.players[p].rack.push(g.bag.pop());}
 function create(opts){
  const bag=[];let id=0;for(const [l,[n]] of Object.entries(L))for(let i=0;i<n;i++)bag.push({id:id++,l});
@@ -22,6 +44,7 @@ function create(opts){
  mode:opts.mode||'blitz',target:opts.mode==='standard'?0:opts.mode==='quick'?200:100,difficulty:opts.difficulty||'medium',
  players:opts.players.map(p=>({name:String(p.name||'Player').slice(0,20),ai:!!p.ai,rack:[],score:0,...(p.token?{token:p.token}:{})})),
  board:Array.from({length:15},()=>Array.from({length:15},()=>[])),bag,turn:0,first:true,scoreless:0,final:null,sudden:null,history:[],ended:false,waiting:!!opts.waiting,updated:Date.now()};
+ g.rulesVersion=RULES_VERSION;g.tileValues={...NEW_VALUES};
  g.players.forEach((_,i)=>draw(g,i));return g;
 }
 const inside=(r,c)=>r>=0&&r<15&&c>=0&&c<15;
@@ -37,10 +60,11 @@ function collect(g,pending){
  }
  return [...found.values()];
 }
-function score(ws,n){
+function score(ws,n,g){
+ const values=valuesFor(g);
  let total=0;const breakdown=ws.map(w=>{
  let sum=0,mul=1;
- for(const c of w.cells){let v=c.b?0:L[c.l][1];if(c.fresh){const p=P[c.r][c.c];if(p===1)v*=2;if(p===2)v*=3;if(p===3)mul*=2;if(p===4)mul*=3;}sum+=v;}
+ for(const c of w.cells){let v=c.b?0:values[c.l];if(c.fresh){const p=P[c.r][c.c];if(p===1)v*=2;if(p===2)v*=3;if(p===3)mul*=2;if(p===4)mul*=3;}sum+=v;}
  total+=sum*mul;return {word:w.word,score:sum*mul};});
  const bingo=n===7;if(bingo)total+=50;return {total,breakdown,bingo};
 }
@@ -99,6 +123,8 @@ function stackingError(g,pending){
 // Verify incoming online plays against the board before those plays.
 // Tiles are only added, so each new play takes the next added tile in its cell.
 function incomingStackingError(prev,next){
+ if(next&&rulesError(next))return rulesError(next);
+ if(prev&&next&&(prev.rulesVersion||1)!==(next.rulesVersion||1))return 'The received game changed its tile values.';
  if(!prev||!next||!Array.isArray(next.board)||next.board.length!==15)return 'The received board is invalid.';
  for(let r=0;r<15;r++){
   if(!Array.isArray(next.board[r])||next.board[r].length!==15)return 'The received board is invalid.';
@@ -159,7 +185,8 @@ function validate(g,pending){
  if(!ws.length)return {ok:false,reason:'Make a word of at least two letters.',words:ws};
  const bad=ws.filter(w=>!words.has(w.word));
  if(bad.length)return {ok:false,reason:'Not in the dictionary: '+bad.map(w=>w.word).join(', '),bad:bad.map(w=>w.word),words:ws};
- return {ok:true,words:ws,...score(ws,pending.length)};
+ if(rulesError(g))return fail(rulesError(g));
+ return {ok:true,words:ws,...score(ws,pending.length,g)};
 }
 function leaders(g){const max=Math.max(...g.players.map(p=>p.score));return g.players.map((p,i)=>p.score===max?i:-1).filter(i=>i>=0);}
 function resolve(g,force=false){
@@ -175,7 +202,7 @@ function finish(g){
   const out=g.players.findIndex(p=>p.rack.length===0);
   if(out>=0&&!g.adjusted){
    g.adjusted=true;let bonus=0;
-   g.players.forEach((p,i)=>{if(i!==out){const v=p.rack.reduce((s,t)=>s+value(t),0);p.score-=v;bonus+=v;}});
+   g.players.forEach((p,i)=>{if(i!==out){const v=p.rack.reduce((s,t)=>s+value(t,g),0);p.score-=v;bonus+=v;}});
    g.players[out].score+=bonus;
    g.history.push({type:'adjust',player:out,score:bonus,text:'Leftover tiles counted',at:Date.now()});
   }
@@ -183,6 +210,7 @@ function finish(g){
  resolve(g);
 }
 function apply(state,player,action){
+ if(rulesError(state))throw new Error(rulesError(state));
  const g=clone(state);
  if(g.ended)throw Error('This game has finished.');
  if(g.waiting)throw Error('Wait for the other player to join.');
@@ -346,5 +374,5 @@ function chooseAI(g,player){
  const m=pool[Math.floor(Math.random()*pool.length)];
  return {type:'play',moves:m.moves};
 }
-return {VERSION:ENGINE_VERSION,lineError,L,P,STACK_COVER_FRACTION,MAX_STACK_HEIGHT,coverLimit,stackingError,incomingStackingError,create,apply,validate,collect,score,setWords,value,top,findMoves,chooseAI,shuffle,clone,has:w=>words.has(w),count:()=>words.size};
+return {VERSION:ENGINE_VERSION,RULES_VERSION,valuesFor,lineError,L,P,STACK_COVER_FRACTION,MAX_STACK_HEIGHT,coverLimit,stackingError,incomingStackingError,create,apply,validate,collect,score,setWords,value,top,findMoves,chooseAI,shuffle,clone,has:w=>words.has(w),count:()=>words.size};
 })();

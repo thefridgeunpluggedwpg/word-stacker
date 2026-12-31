@@ -1,6 +1,6 @@
 'use strict';
 (()=>{
-const VERSION='2.3.5',CHANNEL='live';
+const VERSION='2.3.6',CHANNEL='live';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={
@@ -312,7 +312,7 @@ async function refreshHome(){
 
 function tileHTML(t){
  const blank=t.l==='_'||t.b;
- return '<span class="face"><b>'+esc(t.l==='_'?'★':t.l)+'</b><small>'+(t.l==='_'?'':blank?0:E.L[t.l][1])+'</small></span>';
+ return '<span class="face"><b>'+esc(t.l==='_'?'★':t.l)+'</b><small>'+(t.l==='_'?'':blank?0:E.value(t,G||null))+'</small></span>';
 }
 function render(cells=null){
  if(!G)return;
@@ -368,7 +368,7 @@ function renderRack(animate=true){
   const used=pending.some(m=>m.id===t.id);
   el.className='rack-tile'+(used?' used':'')+(selected===t.id?' selected':'')+(t.l==='_'?' blank':'');
   el.innerHTML=tileHTML(t);
-  el.setAttribute('aria-label',(t.l==='_'?'Blank tile':'Letter '+t.l+', '+E.value(t)+' points')+(used?', placed on board':''));
+  el.setAttribute('aria-label',(t.l==='_'?'Blank tile':'Letter '+t.l+', '+E.value(t,G||null)+' points')+(used?', placed on board':''));
   el.setAttribute('aria-pressed',String(selected===t.id));el.disabled=!canReorder()||used;
   if(returns.has(t.id)&&!returns.get(t.id).landed)el.classList.add('returning');
   next.set(t.id,el);
@@ -1079,6 +1079,18 @@ function confirmBox(title,text,label,cb){
  openModal(title,'<p>'+text+'</p><div class="stack"><button class="primary" id="confirm-action">'+label+'</button><button class="secondary" data-do="close">Cancel</button></div>','confirm');
  $('#confirm-action').onclick=()=>{closeModal();cb();};
 }
+function ruleValuesHTML(){
+ const g=screen==='game'?G:null,values=E.valuesFor(g);
+ const groups=new Map();
+ for(const [l,v] of Object.entries(values)){
+  if(!groups.has(v))groups.set(v,[]);
+  groups.get(v).push(l==='_'?'Blank':l);
+ }
+ const rows=[...groups.keys()].sort((a,b)=>a-b).map(v=>'<tr><th scope="row">'+v+'</th><td>'+groups.get(v).join(' ')+'</td></tr>').join('');
+ return '<h3>Tile values</h3>'+(g&&(g.rulesVersion||1)===1?'<p>This game started before the tile values changed and keeps its original values.</p>':'')+
+ '<div class="tile-values-wrap"><table class="tile-values"><thead><tr><th scope="col">Points</th><th scope="col">Tiles</th></tr></thead><tbody>'+rows+'</tbody></table></div>'
+ +(groups.size&&g&&(g.rulesVersion||1)===1?'':'');
+}
 function rules(){
  openModal('How to play',
  '<div class="prose"><p><b>Make words on one shared board.</b> Your first word must cross the centre star. Later words must connect to the board. Every word, including crossing words, must be in the dictionary.</p>'+
@@ -1089,6 +1101,7 @@ function rules(){
  '<p><b>Limit on covering letters.</b> In one play, you can cover at most '+esc(E.STACK_COVER_FRACTION===.5?'half':Math.round(E.STACK_COVER_FRACTION*100)+'%')+' of the letters in any existing word in a given direction, rounded down, with a minimum of 1. For example, cover at most '+E.coverLimit(3)+' letter'+(E.coverLimit(3)===1?'':'s')+' of a 3-letter word, '+E.coverLimit(4)+' of a 4-letter word, or '+E.coverLimit(6)+' of a 6-letter word. These limits also apply to crossing words.</p>'+
  '<p><b>Stack height.</b> A square can hold at most '+E.MAX_STACK_HEIGHT+' tiles, including the first tile. The computer, Word ideas and online games all follow these stacking rules.</p>'+
  '<p><b>Score.</b> Each tile shows its letter value. Bonus squares double or triple a letter or a whole word. Playing all seven tiles earns 50 extra points. Blanks score zero.</p>'+
+ ruleValuesHTML()+
  '<p><b>Arrange your rack.</b> Slide tiles sideways to spell out a word. Drag a tile upward to place it on the board, or tap a tile and then a square.</p>'+
  '<p><b>Swap or pass.</b> Choose which tiles you want to exchange. Both swapping and passing use your turn.</p>'+
  '<p><b>Finish.</b> Reaching 100 points in Blitz or 200 in Quick gives every other player one final turn. Classic ends when the bag is empty and someone uses their last tile. A run of scoreless turns also ends the game.</p></div>','rules');

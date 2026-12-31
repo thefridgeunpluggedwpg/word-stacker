@@ -36,8 +36,10 @@ function rounded(w,h,r){
 let tileGeo,faceGeo,ghostGeo;
 const players=['#1f5fd1','#e8412c','#1f9a3c','#8a3fd1'];
 let faceBump=null;
+let viewValues=E.valuesFor(null);
 function tileFace(letter,blank,pending){
- const key=letter+':'+(blank?1:0)+':'+(pending?1:0);
+ const points=blank?0:(viewValues[letter]??'');
+ const key=letter+':'+(blank?1:0)+':'+(pending?1:0)+':'+points;
  if(tileMats[key])return tileMats[key];
  const R=rng(letter.charCodeAt(0)*91+7);
  const t=texture(192,192,(c)=>{
@@ -53,7 +55,7 @@ function tileFace(letter,blank,pending){
   c.fillStyle=blank?'#1f5fd1':'#1a1a2e';c.fillText(letter,92,102);
   c.font='800 34px Onest, Arial, sans-serif';c.textAlign='right';
   c.fillStyle=blank?'#1f5fd1':'#1a1a2e';
-  c.fillText(blank?'0':String(E.L[letter]?.[1]??''),172,164);
+  c.fillText(String(points),172,164);
  });
  if(!faceBump){const hb=cvs(64,64),x=hb.getContext('2d');x.fillStyle='#808080';x.fillRect(0,0,64,64);const RR=rng(5);for(let i=0;i<500;i++){x.fillStyle=RR()>.5?'#8c8c8c':'#747474';x.fillRect(RR()*64,RR()*64,1.5,1.5);}faceBump=normalMap(hb,.6);}
  const m=rim(new THREE.MeshPhysicalMaterial({map:t,normalMap:faceBump,normalScale:new THREE.Vector2(.25,.25),roughness:.32,clearcoat:.85,clearcoatRoughness:.12,transparent:true}),'#fff4d0',2.5,.18);
@@ -484,6 +486,7 @@ let faceTop=.13;
 function clear(g){while(g.children.length)g.remove(g.children[0]);}
 function sync(g,pending=[],hidden=null){
  if(!renderer||!g)return;
+ viewValues=E.valuesFor(g);
  clear(tileGroup);clear(ghostGroup);clear(markGroup);animations=[];
  if(renderer)renderer.shadowMap.needsUpdate=true;
  const newGame=lastBoardKey!==g.id;lastBoardKey=g.id;
