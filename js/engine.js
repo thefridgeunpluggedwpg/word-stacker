@@ -1,6 +1,6 @@
 'use strict';
 const E=(()=>{
-const ENGINE_VERSION='2.3.6';
+const ENGINE_VERSION='2.3.7';
 const L={A:[9,1],B:[2,3],C:[2,3],D:[4,2],E:[12,1],F:[2,4],G:[3,3],H:[2,4],I:[9,1],J:[1,8],K:[1,5],L:[4,1],M:[2,3],N:[6,1],O:[8,1],P:[2,3],Q:[1,10],R:[6,1],S:[4,1],T:[6,1],U:[4,1],V:[2,4],W:[2,4],X:[1,8],Y:[2,4],Z:[1,10],_:[2,0]};
 const P=Array.from({length:15},()=>Array(15).fill(0));
 const marks={4:[[0,0],[0,7]],3:[[1,1],[2,2],[3,3],[4,4]],2:[[1,5],[1,9],[5,5]],1:[[0,3],[2,6],[3,7],[6,6]]};
@@ -13,15 +13,23 @@ const clone=x=>JSON.parse(JSON.stringify(x));
 function rand(){const a=new Uint32Array(1);crypto.getRandomValues(a);return a[0]/4294967296;}
 function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(rand()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
 function setWords(list){words=new Set(list.map(w=>w.trim().toUpperCase()).filter(w=>w.length>=2));trie=null;}
-const RULES_VERSION=2;
+const RULES_VERSION=3;
 const OLD_VALUES=Object.fromEntries(Object.entries(L).map(([l,d])=>[l,l==='_'?0:d[1]]));
 const NEW_VALUES=Object.fromEntries(Object.entries(OLD_VALUES).map(([l,v])=>[
  l,l==='_'?0:l==='U'?5:'AEIO'.includes(l)?2:v+1
 ]));
+const OLD_COUNTS=Object.fromEntries(Object.entries(L).map(([l,d])=>[l,d[0]]));
+const NEW_COUNTS={A:10,B:3,C:3,D:5,E:13,F:4,G:4,H:4,I:10,J:3,K:2,L:5,M:3,N:7,O:9,P:3,Q:2,R:7,S:5,T:7,U:5,V:3,W:3,X:2,Y:5,Z:2,_:3};
+function countsFor(g){
+ if(!g||g.rulesVersion===3)return NEW_COUNTS;
+ if(g.rulesVersion===undefined||g.rulesVersion===1||g.rulesVersion===2)return OLD_COUNTS;
+ throw new Error('This game uses a different tile bag. Update the app before playing.');
+}
+function bagSize(g){return Object.values(countsFor(g)).reduce((a,b)=>a+b,0);}
 function valuesFor(g){
  if(!g)return NEW_VALUES;
  if(g.rulesVersion===undefined||g.rulesVersion===1)return OLD_VALUES;
- if(g.rulesVersion===2){
+ if(g.rulesVersion===2||g.rulesVersion===3){
   const stored=g.tileValues;
   if(stored&&Object.keys(NEW_VALUES).every(l=>stored[l]===NEW_VALUES[l]))return stored;
   return NEW_VALUES;
@@ -31,20 +39,20 @@ function valuesFor(g){
 function rulesError(g){
  if(!g)return '';
  const v=g.rulesVersion;
- if(v!==undefined&&v!==1&&v!==2)return 'This game uses different tile values. Update the app before playing.';
- if(v===2&&g.tileValues&&Object.keys(NEW_VALUES).some(l=>g.tileValues[l]!==NEW_VALUES[l]))return 'This game uses different tile values. Update the app before playing.';
+ if(v!==undefined&&v!==1&&v!==2&&v!==3)return 'This game uses different tile values. Update the app before playing.';
+ if((v===2||v===3)&&g.tileValues&&Object.keys(NEW_VALUES).some(l=>g.tileValues[l]!==NEW_VALUES[l]))return 'This game uses different tile values. Update the app before playing.';
  return '';
 }
 const value=(t,g)=>t.l==='_'||t.b?0:((g===undefined?NEW_VALUES:valuesFor(g))[t.l]||0);
 function draw(g,p){while(g.players[p].rack.length<7&&g.bag.length)g.players[p].rack.push(g.bag.pop());}
 function create(opts){
- const bag=[];let id=0;for(const [l,[n]] of Object.entries(L))for(let i=0;i<n;i++)bag.push({id:id++,l});
+ const bag=[];let id=0;for(const [l,n] of Object.entries(NEW_COUNTS))for(let i=0;i<n;i++)bag.push({id:id++,l});
  shuffle(bag);
  const g={v:1,id:crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random(),type:opts.type,rev:0,
  mode:opts.mode||'blitz',target:opts.mode==='standard'?0:opts.mode==='quick'?200:100,difficulty:opts.difficulty||'medium',
  players:opts.players.map(p=>({name:String(p.name||'Player').slice(0,20),ai:!!p.ai,rack:[],score:0,...(p.token?{token:p.token}:{})})),
  board:Array.from({length:15},()=>Array.from({length:15},()=>[])),bag,turn:0,first:true,scoreless:0,final:null,sudden:null,history:[],ended:false,waiting:!!opts.waiting,updated:Date.now()};
- g.rulesVersion=RULES_VERSION;g.tileValues={...NEW_VALUES};
+ g.rulesVersion=RULES_VERSION;g.tileValues={...NEW_VALUES};g.tileCounts={...NEW_COUNTS};
  g.players.forEach((_,i)=>draw(g,i));return g;
 }
 const inside=(r,c)=>r>=0&&r<15&&c>=0&&c<15;
@@ -124,7 +132,7 @@ function stackingError(g,pending){
 // Tiles are only added, so each new play takes the next added tile in its cell.
 function incomingStackingError(prev,next){
  if(next&&rulesError(next))return rulesError(next);
- if(prev&&next&&(prev.rulesVersion||1)!==(next.rulesVersion||1))return 'The received game changed its tile values.';
+ if(prev&&next&&(prev.rulesVersion||1)!==(next.rulesVersion||1))return 'The received game changed its tile values or tile bag.';
  if(!prev||!next||!Array.isArray(next.board)||next.board.length!==15)return 'The received board is invalid.';
  for(let r=0;r<15;r++){
   if(!Array.isArray(next.board[r])||next.board[r].length!==15)return 'The received board is invalid.';
@@ -374,5 +382,5 @@ function chooseAI(g,player){
  const m=pool[Math.floor(Math.random()*pool.length)];
  return {type:'play',moves:m.moves};
 }
-return {VERSION:ENGINE_VERSION,RULES_VERSION,valuesFor,lineError,L,P,STACK_COVER_FRACTION,MAX_STACK_HEIGHT,coverLimit,stackingError,incomingStackingError,create,apply,validate,collect,score,setWords,value,top,findMoves,chooseAI,shuffle,clone,has:w=>words.has(w),count:()=>words.size};
+return {VERSION:ENGINE_VERSION,RULES_VERSION,valuesFor,countsFor,bagSize,lineError,L,P,STACK_COVER_FRACTION,MAX_STACK_HEIGHT,coverLimit,stackingError,incomingStackingError,create,apply,validate,collect,score,setWords,value,top,findMoves,chooseAI,shuffle,clone,has:w=>words.has(w),count:()=>words.size};
 })();

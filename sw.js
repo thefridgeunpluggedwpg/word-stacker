@@ -1,5 +1,5 @@
 'use strict';
-const RELEASE='2.3.6';
+const RELEASE='2.3.7';
 const CACHE='word-stacker-v'+RELEASE;
 const BASE_ASSETS=['./','./index.html','./icons/favicon.ico','./icons/favicon-32.png','./assets/fonts/titan-one.woff2','./assets/share-v21.png','./assets/logo.png','./style.css','./manifest.webmanifest','./vendor/three.min.js','./js/engine.js','./js/net.js','./js/view.js','./js/app.js','./js/ai-worker.js','./assets/data/dictionary.txt','./assets/fonts/onest.woff2','./assets/fonts/zilla-bold.woff2','./icons/apple-touch-icon.png','./icons/icon-192.png','./icons/icon-512.png','./icons/icon-maskable-512.png',
 ...['pick-1','pick-2','pick-3','place-1','place-2','stack-1','stack-2','paper-1','paper-2','paper-3','invalid-1','bell-1','bell-2','bell-3'].map(n=>'./assets/sfx/'+n+'.mp3')];

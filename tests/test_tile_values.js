@@ -6,7 +6,7 @@ E.setWords(fs.readFileSync(path.join(root,'assets/data/dictionary.txt'),'utf8').
 
 const expected={A:2,B:4,C:4,D:3,E:2,F:5,G:4,H:5,I:2,J:9,K:6,L:2,M:4,N:2,O:2,P:4,Q:11,R:2,S:2,T:2,U:5,V:5,W:5,X:9,Y:5,Z:11,_:0};
 const g=E.create({type:'online',mode:'standard',players:[{name:'A'},{name:'B'}]});
-assert.equal(g.rulesVersion,2);
+assert.equal(g.rulesVersion,3);
 assert.deepEqual({...g.tileValues},expected);
 const all=[...g.players[0].rack,...g.players[1].rack,...g.bag];
 const take=l=>all.splice(all.findIndex(t=>t.l===l),1)[0];

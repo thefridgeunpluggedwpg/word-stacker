@@ -1,6 +1,6 @@
 'use strict';
 (()=>{
-const VERSION='2.3.6',CHANNEL='live';
+const VERSION='2.3.7',CHANNEL='live';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={
@@ -332,6 +332,9 @@ function render(cells=null){
  $('#turn').className='turn'+(canAct()?' mine':'');
  $('#turn').innerHTML='<span class="turn-dot"></span><div><b>'+title+'</b><small>'+sub+'</small>'+(session.kind==='online'?'<small class="sync '+(syncError?'offline':'')+'">'+(syncError?'Offline — reconnecting…':'Online game')+'</small>':'')+'</div>';
  $('#bag').textContent=G.bag.length+' in bag · '+(G.target?'Target '+G.target:'Classic');
+ $('#bag').title=G.bag.length+' tiles left in the bag. This game started with '+E.bagSize(G)+' tiles.';
+ $('#bag').dataset.total=E.bagSize(G);
+ $('#bag').setAttribute('aria-label',$('#bag').textContent+'. Starting tile set: '+E.bagSize(G)+' tiles.');
  $('#room-btn').hidden=session.kind!=='online';
  if(session.kind==='online')$('#room-btn').textContent='Room '+session.code;
  $('#history').innerHTML=historyHTML();
@@ -1091,6 +1094,14 @@ function ruleValuesHTML(){
  '<div class="tile-values-wrap"><table class="tile-values"><thead><tr><th scope="col">Points</th><th scope="col">Tiles</th></tr></thead><tbody>'+rows+'</tbody></table></div>'
  +(groups.size&&g&&(g.rulesVersion||1)===1?'':'');
 }
+function ruleBagHTML(){
+ const g=screen==='game'?G:null,counts=E.countsFor(g),total=E.bagSize(g);
+ const cells=Object.entries(counts).map(([l,n])=>'<div><b>'+(l==='_'?'Blank':l)+'</b><span>'+n+'</span></div>').join('');
+ return '<h3>Tile bag — '+total+' tiles</h3><p>'+(g?'This game started with ':'Each new game starts with ')+total+' tiles, including '+counts._+' blanks.'+
+ (g?' <span id="rules-bag-left">'+g.bag.length+' remain in this game’s bag.</span>':'')+
+ (g&&g.rulesVersion!==3?' This game started before the tile bag changed and keeps its original tile set.':'')+'</p>'+
+ '<div class="tile-counts" aria-label="Starting number of each tile">'+cells+'</div>';
+}
 function rules(){
  openModal('How to play',
  '<div class="prose"><p><b>Make words on one shared board.</b> Your first word must cross the centre star. Later words must connect to the board. Every word, including crossing words, must be in the dictionary.</p>'+
@@ -1102,6 +1113,7 @@ function rules(){
  '<p><b>Stack height.</b> A square can hold at most '+E.MAX_STACK_HEIGHT+' tiles, including the first tile. The computer, Word ideas and online games all follow these stacking rules.</p>'+
  '<p><b>Score.</b> Each tile shows its letter value. Bonus squares double or triple a letter or a whole word. Playing all seven tiles earns 50 extra points. Blanks score zero.</p>'+
  ruleValuesHTML()+
+ ruleBagHTML()+
  '<p><b>Arrange your rack.</b> Slide tiles sideways to spell out a word. Drag a tile upward to place it on the board, or tap a tile and then a square.</p>'+
  '<p><b>Swap or pass.</b> Choose which tiles you want to exchange. Both swapping and passing use your turn.</p>'+
  '<p><b>Finish.</b> Reaching 100 points in Blitz or 200 in Quick gives every other player one final turn. Classic ends when the bag is empty and someone uses their last tile. A run of scoreless turns also ends the game.</p></div>','rules');
