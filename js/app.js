@@ -1,6 +1,6 @@
 'use strict';
 (()=>{
-const VERSION='2.4.1',CHANNEL='live';
+const VERSION='2.5.0',CHANNEL='live';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={
@@ -196,6 +196,7 @@ function openGame(g,s,draft=[],returned=false){
  render();save();Sound.start();scheduleAI();
  if(session.kind==='online'){
   refreshAlertSubscriptions();
+  if(alertsEnabled())registerPushRooms();
   const missed=unseenOnline();
   if(missed){markSeen();animatePlay(missed,false,true);}
   else markSeen();
@@ -791,6 +792,7 @@ async function perform(action,actor){
    if(latest.rev!==base.rev){busy=false;receive(latest,true);toast('The board changed. Here is the latest turn.');return;}
    next=await Net.save(code,E.apply(latest,actor,action));
    if(gen!==generation)return;
+   pingPushTurn(code,actor,next.ended?'over':'turn',next.players?.[actor]?.name);
    busy=false;syncError=false;
   }catch(e){if(gen!==generation)return;busy=false;syncError=true;render();toast(e.message||'Could not save your turn.',4000);return;}
  }
@@ -989,7 +991,7 @@ async function joinRoom(){
   // Keep a local copy before publishing, so reopening can recover membership.
   openGame(g,{kind:'online',code,index:1,token});
   if(location.search)history.replaceState(null,'',location.pathname);
-  try{const saved=await Net.save(code,g);if(G?.id===g.id&&G.rev===saved.rev){G=saved;save();}}catch{toast('You joined the room. The connection will retry when you continue.');}
+  try{const saved=await Net.save(code,g);if(G?.id===g.id&&G.rev===saved.rev){G=saved;save();}pingPushTurn(code,1,'join',g.players?.[1]?.name);}catch{toast('You joined the room. The connection will retry when you continue.');}
  }catch(e){lockOnline(false,e.message);}finally{onlineWorking=false;}
 }
 function resume(code){
@@ -1686,7 +1688,7 @@ function alertControlsHTML(){
  }else if(Notification.permission==='denied'){
   text='Notifications are blocked. Allow notifications for Word Stacker in your browser or device settings, then return here.';
  }else if(alertsEnabled()){
-  text='Turn alerts are on. You will get a system notification while Word Stacker is still running, even in the background. They stop if the app is fully closed or suspended.';
+  text=pushSupported()&&pushState!=='unavailable'?'Turn alerts are on. You will get a notification when a friend plays and it is your turn, even if Word Stacker is closed.':'Turn alerts are on. You will get a system notification while Word Stacker is still running, even in the background. They stop if the app is fully closed or suspended.';
   button='<button type="button" class="link turn-alert-disable" data-turn-alert="disable">Turn off turn alerts</button>';
  }else button='<button type="button" class="secondary turn-alert-enable" data-turn-alert="enable">Turn on turn alerts</button>';
  return '<div class="turn-alert-controls"><p>'+text+'</p>'+button+'</div>';
@@ -1703,6 +1705,7 @@ document.addEventListener('click',async e=>{
   opts={...store.get('ws2-options',{}),...opts,turnAlerts:false};
   saveOpts();
   for(const r of rooms)closeTurnNotification(r.code);
+  unregisterPush();
   rerenderAlertControls();return;
  }
  if(!notificationSupport())return;
@@ -1711,6 +1714,7 @@ document.addEventListener('click',async e=>{
   const permission=Notification.permission==='granted'?'granted':await Notification.requestPermission();
   opts.turnAlerts=permission==='granted';saveOpts();
   updateTurnBadge(true);
+  if(opts.turnAlerts)await registerPushRooms();
  }catch{}
  rerenderAlertControls();
 });
@@ -1730,6 +1734,114 @@ function openAlertGame(code){
 if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{
  if(e.data?.type==='OPEN_TURN_GAME'&&typeof e.data.code==='string')openAlertGame(e.data.code);
 });
+
+// Closed-app turn alerts (v2.5.0). A free push relay holds each phone's push
+// subscription under a one-way room ID (a salted hash of the room code, never the
+// code itself) and the player's seat. After a move is saved, the mover's phone asks
+// the relay to push "your turn" to the other seat, which works even when that
+// player's app is fully closed. If the relay is unreachable, the older alerts that
+// work while the app is running still work.
+const PUSH_URL='https://word-stacker-push.thefridgeunplugged.workers.dev';
+const PUSH_SALT='0530ea15d97a283a0f1d49a6d38c049a';
+const PUSH_KEY='BCtilpfFOsw7FcqrV_wFPa0pAYl6jMmbRKUl7F5KKXkiEOcuW0CrKImPk4Y9MyPIUMfh8k0OnC37Z8SSwEfEPUc';
+let pushState='unknown'; // unknown | on | unavailable
+const pushRooms=new Map();
+function pushSupported(){
+ return !!PUSH_URL&&'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
+}
+function b64urlBytes(s){
+ const pad='='.repeat((4-s.length%4)%4),bin=atob((s+pad).replace(/-/g,'+').replace(/_/g,'/'));
+ return Uint8Array.from(bin,c=>c.charCodeAt(0));
+}
+async function pushRoomId(code){
+ const data=new TextEncoder().encode('word-stacker-room:'+PUSH_SALT+':'+String(code).toUpperCase());
+ return [...new Uint8Array(await crypto.subtle.digest('SHA-256',data))].map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+function pushDb(){
+ return new Promise((resolve,reject)=>{
+  const req=indexedDB.open('word-stacker-push',1);
+  req.onupgradeneeded=()=>req.result.createObjectStore('rooms');
+  req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+ });
+}
+async function pushDbDo(mode,fn){
+ const db=await pushDb();
+ try{return await new Promise((resolve,reject)=>{const tx=db.transaction('rooms',mode);const req=fn(tx.objectStore('rooms'));tx.oncomplete=()=>resolve(req?req.result:undefined);tx.onerror=()=>reject(tx.error);});}
+ finally{db.close();}
+}
+async function rememberPushRoom(id,code){try{await pushDbDo('readwrite',s=>s.put(code,id));pushRooms.set(id,code);}catch{}}
+async function pushPost(path,body){
+ const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),8000);
+ try{
+  const res=await fetch(PUSH_URL+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:ctrl.signal});
+  return res.ok;
+ }catch{return false;}
+ finally{clearTimeout(timer);}
+}
+async function currentPushSubscription(create){
+ const reg=(await notificationRegistration())||await navigator.serviceWorker.ready.catch(()=>null);
+ if(!reg||!reg.pushManager)return null;
+ let sub=await reg.pushManager.getSubscription();
+ if(!sub&&create)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64urlBytes(PUSH_KEY)});
+ return sub;
+}
+async function registerPushRooms(){
+ if(!pushSupported()||!alertsEnabled())return false;
+ try{
+  const sub=await currentPushSubscription(true);
+  if(!sub){pushState='unavailable';return false;}
+  const j=sub.toJSON();let ok=true,any=false;
+  for(const r of rooms){
+   if(!r||!r.game||!r.code||r.game.ended)continue;
+   any=true;
+   const id=await pushRoomId(r.code);
+   await rememberPushRoom(id,r.code);
+   const seat=r.index===1?1:0;
+   const sent=await pushPost('/subscribe',{room:id,seat,subscription:{endpoint:j.endpoint,keys:j.keys},name:(r.game.players&&r.game.players[seat]&&r.game.players[seat].name)||''});
+   if(!sent)ok=false;
+  }
+  pushState=ok?'on':'unavailable';
+  if(!any)pushState='on';
+  rerenderAlertControls();
+  return ok;
+ }catch{pushState='unavailable';rerenderAlertControls();return false;}
+}
+async function unregisterPush(){
+ try{
+  if(!pushSupported())return;
+  const sub=await currentPushSubscription(false);
+  if(!sub)return;
+  const endpoint=sub.endpoint;
+  for(const r of rooms){
+   if(!r||!r.code)continue;
+   await pushPost('/unsubscribe',{room:await pushRoomId(r.code),seat:r.index===1?1:0,endpoint});
+  }
+  try{await sub.unsubscribe();}catch{}
+  try{await pushDbDo('readwrite',s=>s.clear());}catch{}
+  pushRooms.clear();pushState='unknown';
+ }catch{}
+}
+function pingPushTurn(code,seat,kind,name){
+ if(!pushSupported()||!code)return;
+ (async()=>{
+  try{
+   const id=await pushRoomId(code);
+   await pushPost('/notify',{room:id,seat:seat===1?1:0,kind,name:String(name||'').slice(0,24)});
+  }catch{}
+ })();
+}
+if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{
+ if(e.data&&e.data.type==='PUSH_ROOM_LOOKUP'&&typeof e.data.room==='string'){
+  const port=e.ports&&e.ports[0];
+  (async()=>{
+   let code=pushRooms.get(e.data.room)||null;
+   if(!code){try{code=(await pushDbDo('readonly',s=>s.get(e.data.room)))||null;}catch{}}
+   try{if(port)port.postMessage({code});}catch{}
+  })();
+ }
+ if(e.data&&e.data.type==='PUSH_RESUBSCRIBE'&&alertsEnabled())registerPushRooms();
+});
+
 function startTurnAlerts(){
  alertsReady=true;
  checkTurnAlerts();updateTurnBadge(true);
@@ -1749,6 +1861,7 @@ function startTurnAlerts(){
   };
  }catch{alertTimer=setInterval(tick,5000);}
  refreshAlertSubscriptions();pollAlertRooms();
+ if(alertsEnabled())registerPushRooms();
 }
 document.addEventListener('visibilitychange',()=>{
  if(!alertsReady)return;

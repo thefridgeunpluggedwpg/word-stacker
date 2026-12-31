@@ -1,5 +1,5 @@
 'use strict';
-const RELEASE='2.4.1';
+const RELEASE='2.5.0';
 const CACHE='word-stacker-v'+RELEASE;
 const BASE_ASSETS=['./','./index.html','./icons/favicon.ico','./icons/favicon-32.png','./assets/fonts/titan-one.woff2','./assets/share-v21.png','./assets/logo.png','./style.css','./manifest.webmanifest','./vendor/three.min.js','./js/engine.js','./js/net.js','./js/view.js','./js/app.js','./js/ai-worker.js','./js/turn-timer.js','./assets/data/dictionary.txt','./assets/fonts/onest.woff2','./assets/fonts/zilla-bold.woff2','./icons/apple-touch-icon.png','./icons/icon-192.png','./icons/icon-512.png','./icons/icon-maskable-512.png',
 ...['pick-1','pick-2','pick-3','place-1','place-2','stack-1','stack-2','paper-1','paper-2','paper-3','invalid-1','bell-1','bell-2','bell-3'].map(n=>'./assets/sfx/'+n+'.mp3')];
@@ -56,7 +56,10 @@ self.addEventListener('fetch',e=>{
 self.addEventListener('notificationclick',e=>{
  e.notification.close();
  const code=e.notification.data?.code;
- if(typeof code!=='string')return;
+ if(typeof code!=='string'){
+  e.waitUntil((async()=>{const list=await self.clients.matchAll({type:'window',includeUncontrolled:true});const own=list.find(c=>c.url.startsWith(self.registration.scope));if(own){try{await own.focus();}catch{}}else await self.clients.openWindow(self.registration.scope);})());
+  return;
+ }
  e.waitUntil((async()=>{
   const scope=self.registration.scope;
   const list=await self.clients.matchAll({type:'window',includeUncontrolled:true});
@@ -69,5 +72,66 @@ self.addEventListener('notificationclick',e=>{
   }
   const url=new URL(scope);url.searchParams.set('room',code);
   await self.clients.openWindow(url.href);
+ })());
+});
+
+function pushLookupRoom(id){
+ return new Promise(resolve=>{
+  let done=false;const finish=v=>{if(!done){done=true;resolve(v);}};
+  setTimeout(()=>finish(null),1500);
+  (async()=>{
+   try{
+    const list=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+    if(list.length){
+     const ch=new MessageChannel();
+     ch.port1.onmessage=e=>{if(e.data&&typeof e.data.code==='string')finish(e.data.code);};
+     for(const c of list)c.postMessage({type:'PUSH_ROOM_LOOKUP',room:id},[ch.port2]);
+     // If no open page answers (for example another site's tab), fall back to IndexedDB below.
+     setTimeout(fromDb,700);
+     return;
+    }
+   }catch{}
+   fromDb();
+  })();
+  function fromDb(){
+   try{
+    const req=indexedDB.open('word-stacker-push',1);
+    req.onupgradeneeded=()=>{try{req.result.createObjectStore('rooms');}catch{}};
+    req.onsuccess=()=>{
+     try{const g=req.result.transaction('rooms','readonly').objectStore('rooms').get(id);g.onsuccess=()=>finish(g.result||null);g.onerror=()=>finish(null);}catch{finish(null);}
+    };
+    req.onerror=()=>finish(null);
+   }catch{finish(null);}
+  }
+ });
+}
+self.addEventListener('push',e=>{
+ let data={};try{data=e.data?e.data.json():{};}catch{}
+ e.waitUntil((async()=>{
+  const id=typeof data.room==='string'?data.room:null;
+  const code=id?await pushLookupRoom(id):null;
+  const name=typeof data.name==='string'?data.name.trim().slice(0,24):'';
+  let title='Your turn in Word Stacker',body=name?name+' played. It is your turn.':'Your opponent played. It is your turn.';
+  if(data.kind==='join'){title=name?name+' joined your Word Stacker game':'A friend joined your Word Stacker game';body='Tap to open the game.';}
+  if(data.kind==='over'){title=name?'Game finished vs '+name:'Word Stacker game finished';body=(name||'Your opponent')+' made the final move. Tap to see the result.';}
+  const options={body,icon:new URL('./icons/icon-192.png',self.registration.scope).href,badge:new URL('./icons/favicon-32.png',self.registration.scope).href,data:{code,room:id}};
+  if(code){options.tag='word-stacker-turn-'+code;options.renotify=true;}
+  await self.registration.showNotification(title,options);
+  try{
+   if(self.navigator.setAppBadge){
+    const shown=await self.registration.getNotifications();
+    await self.navigator.setAppBadge(Math.max(1,shown.length));
+   }
+  }catch{}
+ })());
+});
+self.addEventListener('pushsubscriptionchange',e=>{
+ e.waitUntil((async()=>{
+  try{
+   const sub=await self.registration.pushManager.subscribe((e.oldSubscription&&e.oldSubscription.options)||{userVisibleOnly:true});
+   const list=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+   for(const c of list)c.postMessage({type:'PUSH_RESUBSCRIBE'});
+   return sub;
+  }catch{}
  })());
 });
