@@ -72,14 +72,14 @@ with sync_playwright() as p:
   # Two browsers open the same saved online game after a seeded online move.
   for pg in [a,b]:pg.add_init_script(FIXTURE)
   if REAL:
-   a.locator('#home [data-do=online]').tap()
+   a.locator('#home [data-do=online]').first.tap()
    a.locator('#online-name').fill('Board test A')
    a.locator('.board-option:has(input[value=random])').tap()
    a.locator('#create-room').tap()
    a.locator('.room-code').wait_for(state='visible',timeout=60000)
    code=a.locator('.room-code').inner_text().strip()
    close(a)
-   b.locator('#home [data-do=online]').tap()
+   b.locator('#home [data-do=online]').first.tap()
    b.locator('#online-name').fill('Board test B')
    b.locator('#join-code').fill(code)
    b.locator('#join-room').tap()
