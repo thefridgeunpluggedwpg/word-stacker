@@ -1,6 +1,6 @@
 'use strict';
 (()=>{
-const VERSION='2.5.1',CHANNEL='live';
+const VERSION='2.5.2',CHANNEL='live';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={
@@ -992,7 +992,7 @@ function opponentField(){
  '<option value="">Someone else — send an invite link</option></select></label>';
 }
 function onlineModal(invite=''){
- openModal('Play on two phones',
+ openModal('Play A Friend (Online)',
  '<label class="field"><span>Your name</span><input id="online-name" maxlength="20" autocomplete="given-name" placeholder="Enter your name" value="'+esc(store.get('ws2-name',''))+'"></label>'+
  '<div class="online-grid"><section class="online-part"><h3>Start a game</h3>'+opponentField()+modeField('blitz')+boardField()+'<button class="primary wide" id="create-room">Create room</button></section>'+
  '<section class="online-part"><h3>Join a friend</h3><label class="field"><span>Room code</span><input id="join-code" class="code-input" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC234" value="'+esc(invite)+'"></label><button class="secondary wide" id="join-room">Join room</button></section></div>'+
@@ -1043,9 +1043,9 @@ function resume(code){
 function showRoom(){
  if(session?.kind!=='online')return;
  const code=session.code,url=location.origin+location.pathname+'?room='+code;
- openModal('Your game room','<p class="room-board"><b>'+(G.boardMode==='random'?'Random board':'Standard board')+'</b> · Both players should use the latest version of Word Stacker.</p>'+
+ openModal('Your game room','<p class="room-note"><b>'+(G.boardMode==='random'?'Random board':'Standard board')+'</b> · Both players should use the latest version of Word Stacker.</p>'+
  '<div class="room-code">'+esc(code)+'</div><p id="invite-delivery" class="invite-delivery" role="status">'+esc(G.waiting?deliveryText(code):'')+'</p>'+
- '<p>'+(G.waiting?'Your friend can enter this code under <b>Play on two phones</b>.':'You are playing with <b>'+esc(G.players[1-session.index].name)+'</b>.')+'</p>'+
+ '<p>'+(G.waiting?'Your friend can enter this code under <b>Play A Friend (Online)</b>.':'You are playing with <b>'+esc(G.players[1-session.index].name)+'</b>.')+'</p>'+
  alertControlsHTML()+
  '<div class="stack"><button class="primary" id="share-invite">Share invitation</button><button class="secondary" id="copy-code">Copy room code</button><button class="secondary" data-do="close">Back to board</button></div>'+
  '<p class="fine">Return to this game by reopening the app on the same device.</p>','room');
@@ -1114,7 +1114,7 @@ function closeModal(){if($('#modal').open)$('#modal').close();modalKind='';}
 $('#modal').addEventListener('click',e=>{if(e.target===$('#modal')){const r=$('#modal').getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeModal();}});
 function setup(type){
  const replace=local&&!local.game.ended?'<p class="fine">A new local game replaces your saved local game. Online games stay saved.</p>':'';
- openModal(type==='ai'?'Play the computer':'Pass and play',
+ openModal(type==='ai'?'Single Player (Computer)':'Multiplayer (Pass The Phone)',
  (type==='ai'?'<label class="field"><span>Computer difficulty</span><select id="setup-diff"><option value="easy">Easy</option><option value="medium" selected>Medium</option><option value="hard">Hard</option></select></label>':
  '<label class="field"><span>Players</span><select id="setup-count"><option value="2">2 players</option><option value="3">3 players</option><option value="4">4 players</option></select></label>')+
  '<div id="names" class="names"></div>'+modeField(store.get('ws2-mode','blitz'))+boardField()+'<button class="primary wide" id="start-local">Start game</button>'+replace,'setup');
@@ -1904,7 +1904,7 @@ if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('messag
 });
 
 
-// ---- v2.5.1: automatic invite joining, rematches and live new-game announcements ----
+// ---- v2.5.2: automatic invite joining, rematches and live new-game announcements ----
 let incomingInvites=store.get('ws2-incoming',[]);
 if(!Array.isArray(incomingInvites))incomingInvites=[];
 let dismissedInvites=store.get('ws2-dismissed-invites',[]);
